@@ -101,12 +101,16 @@ def test_provider_and_per_account_revenue_use_ad_set_attribution(monkeypatch):
     seen = {}
 
     def fake_rows(self, start, end, offers, affiliates):
-        seen["offers"], seen["affiliates"] = offers, affiliates
+        seen.setdefault("calls", []).append(set(offers))
+        seen["affiliates"] = affiliates
+        if "4566" not in offers:   # the per-offer unplaced pull asks for 4642 separately; it has no rows here
+            return []
         return [_row("x", 232, "40.00", sub3="120000000000004566"), _row("y", 125, "7.00", sub3="")]
 
     monkeypatch.setattr(BhmEverflowService, "get_internal_conversions", fake_rows)
     revenue, events, _, source, incomplete, _, _ = pnl._revenue_for_account(_db(), LOANDEPOT, date(2026, 11, 1), date(2026, 11, 30))
-    assert seen == {"offers": {"4566"}, "affiliates": {"232", "125"}}
+    # the per-account pull asks for both HELOC offers in one call
+    assert seen["calls"][0] == {"4566", "4642"} and seen["affiliates"] == {"232", "125"}
     assert (revenue, events, source, incomplete) == (Decimal("40.00"), 1, "bhm_everflow_live", False)
     # the blank-sub3 $7 is not on an ad set, so it is all-accounts only:
     unplaced, ok = pnl._bhm_everflow_unplaced_revenue(_db(), [LOANDEPOT], date(2026, 11, 1), date(2026, 11, 30))
@@ -148,12 +152,14 @@ def test_rows_without_affiliate_ids_raise_instead_of_reading_zero(monkeypatch):
 
 def test_unplaced_revenue_skips_meta_ids_outside_scope(monkeypatch):
     monkeypatch.setattr(pnl, "_everflow_account_ids", lambda: set())
-    monkeypatch.setattr(BhmEverflowService, "get_internal_conversions", lambda self, *a: [
+    monkeypatch.setattr(BhmEverflowService, "get_internal_conversions", lambda self, s, e, offers, aff: [
         _row("1", 232, "9.00", sub3="120000000000009999"),   # someone else's Meta ad set -> not added
         _row("2", 232, "4.00", sub3="{{adset.id}}"),          # ours, unrecoverable -> added
-    ])
+    ] if "4566" in offers else [
+        _row("3", 232, "2.50", sub3=""),                      # media-buy offer 4642, blank sub3 -> added
+    ] if "4642" in offers else [])
     monkeypatch.setattr(pnl, "_recover_macro_adsets", lambda db, rows: rows)
-    assert pnl._bhm_everflow_unplaced_revenue(_db(), [LOANDEPOT], date(2026, 11, 1), date(2026, 11, 30)) == (Decimal("4.00"), True)
+    assert pnl._bhm_everflow_unplaced_revenue(_db(), [LOANDEPOT], date(2026, 11, 1), date(2026, 11, 30)) == (Decimal("6.50"), True)
 
 
 def test_bad_offer_map_env_disables_quietly(monkeypatch):
@@ -161,3 +167,10 @@ def test_bad_offer_map_env_disables_quietly(monkeypatch):
     assert pnl._bhm_everflow_offer_map() == {}
     monkeypatch.setattr(pnl, "_everflow_account_ids", lambda: set())
     assert pnl._revenue_provider_for_account(LOANDEPOT) == "none"
+
+
+def test_heloc_reads_the_media_buy_offer_too(monkeypatch):
+    """2026-11-29: HELOC's internal conversions land on 4642 (media-buy-only), not 4566."""
+    from app.api.v1 import pnl
+    monkeypatch.delenv(pnl.BHM_EVERFLOW_ACCOUNT_OFFERS_ENV, raising=False)
+    assert pnl._bhm_everflow_offer_map()["act_375215180951288"] == {"4566", "4642"}

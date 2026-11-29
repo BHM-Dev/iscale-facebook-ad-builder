@@ -5,7 +5,7 @@ import pytest
 
 from app.services import max_cpl_service as m
 
-KEY = ("act_1", 1.30, 30)
+KEY = ("act_1", 1.30, m.WINDOW_DAYS)
 GOOD = {"available": True, "account_id": "act_1"}
 
 
@@ -71,7 +71,7 @@ def test_settled_unavailable_is_cached_long_and_warm_skips_it(monkeypatch):
     monkeypatch.setattr(m, "_compute", compute)
     first = m.compute_max_cpl(None, "act_quiet")
     assert first["settled"] is True
-    key = ("act_quiet", 1.30, 30)
+    key = ("act_quiet", 1.30, m.WINDOW_DAYS)
     assert m._CACHE[key][1] == m.SETTLED_TTL_SECONDS
     assert m.warm(None, "act_quiet") == "fresh"      # no re-pull for a settled answer
     assert calls == ["act_quiet"]

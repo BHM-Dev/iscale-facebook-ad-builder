@@ -70,6 +70,7 @@ Checked live against Meta and Everflow for today, yesterday and MTD (*verified i
 - **Not measured:** an actual browser page load (no signed-in session).
 
 ## Changelog
+- 2026-11-29 **HELOC reads LoanDepot's media-buy offer 4642** as well as 4566. Internal (affiliate 232) HELOC conversions land on 4642 ("Media Buy Only", created ~11/06); without it, HELOC's first conversion ($30.80, sub3 = ad set HEL-W2-G) was missing and the account showed $0. Nada = offer 4641 and Point = offer 4670 are not mapped yet: waiting on which Meta account(s) they run in. Also fixed 5 Max CPL warm tests left on the old 30-day cache key by the 11/19 7-day change. *Unit-tested.*
 - 2026-11-18 Speed: the current month's Meta spend is pulled for all accounts in parallel and kept 5 min (was one
   account after another, ~2s of a ~2s warm load). The revenue warm job now starts 1 min after a deploy instead of 4
   (a P&L opened in that window waited ~7s, *measured*). Closed months, resync and daily close still pull spend live.

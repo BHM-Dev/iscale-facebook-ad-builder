@@ -184,13 +184,15 @@ def _revenue_provider_for_account(account_id: str) -> str:
 
 
 # BHM's own Everflow (network realm): which offers belong to which Meta account, and which affiliates are our internal
-# Meta traffic. Steve, 2026-10-29: LoanDepot 4566, Splitero 4626, internal affiliates 232 and 125. Env overrides:
+# Meta traffic. Steve, 2026-10-29: LoanDepot 4566, Splitero 4626, internal affiliates 232 and 125. 2026-11-29: LoanDepot
+# media-buy traffic converts on 4642 ("LoanDepot Form O&O (RefiGuide) Media Buy Only", created ~11/06), not 4566; without
+# it HELOC's first internal conversion ($30.80, sub3 = its ad set) was invisible to the P&L. Env overrides:
 # BHM_EVERFLOW_ACCOUNT_OFFERS ({"act_...": ["4626"]}) and BHM_EVERFLOW_INTERNAL_AFFILIATE_IDS ("232,125").
 BHM_EVERFLOW_ACCOUNT_OFFERS_ENV = "BHM_EVERFLOW_ACCOUNT_OFFERS"
 BHM_EVERFLOW_AFFILIATES_ENV = "BHM_EVERFLOW_INTERNAL_AFFILIATE_IDS"
 DEFAULT_BHM_EVERFLOW_ACCOUNT_OFFERS = {
     "act_994325837966073": ["4626"],   # Splitero - HEI
-    "act_375215180951288": ["4566"],   # Loan Depot - HELOC
+    "act_375215180951288": ["4566", "4642"],   # Loan Depot - HELOC (4642 = media-buy-only offer)
 }
 DEFAULT_BHM_EVERFLOW_AFFILIATES = "232,125"
 
