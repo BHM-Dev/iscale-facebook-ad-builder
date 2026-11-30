@@ -49,12 +49,14 @@ def close_lines(close: dict, account_names: dict) -> list[str]:
     if mtd.get("profit") is not None:
         lines.append(f"MTD {_money(mtd['profit'], signed=True)} · pacing {_money(mtd.get('pace'), signed=True)}"
                      f" vs last month {_money(mtd.get('last_month_profit'), signed=True)}")
+    # Accounts that neither spent nor earned that day stay off the line (a new vertical before launch, a paused one).
     per = [f"{account_names.get(r.get('account_id'), r.get('account_id'))} {_money(r.get('profit'), signed=True)}"
-           for r in close.get("accounts", []) if r.get("available")]
+           for r in close.get("accounts", []) if r.get("available") and (r.get("spend") or r.get("revenue"))]
     if len(per) > 1:
         lines.append(" · ".join(per))
     if combined.get("partial"):
-        lines.append(f"_Partial: missing {', '.join(combined.get('missing_accounts') or [])}_")
+        names = [account_names.get(a, a) for a in (combined.get('missing_accounts') or [])]
+        lines.append(f"_Partial: revenue not read for {', '.join(names)}_")
     return lines
 
 

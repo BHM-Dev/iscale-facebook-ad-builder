@@ -140,13 +140,31 @@ class RevenueUnavailable(RuntimeError):
 
 def revenue_by_adset_day(db: Session, account_id: str, since: date, until: date,
                          total_spend: float = 0.0) -> dict[str, dict[str, float]]:
-    """Return Switchboard revenue keyed by Meta ad set and Pacific-bucketed day.
+    """Return billable revenue keyed by Meta ad set and day: Switchboard (Pacific days) for the insurance
+    accounts, BHM's own Everflow (internal affiliates, Eastern days, the same rows the P&L uses) for the
+    LoanDepot / Home Equity accounts.
 
     This is deliberately shared by proposals, Max CPL, and Daily Close so all
     ad-set revenue uses the same offer filtering and macro recovery rules.
     """
     from app.api.v1 import pnl
     from app.services.everflow_service import EverflowService
+
+    if pnl._revenue_provider_for_account(account_id) == "bhm_everflow":
+        from app.services.bhm_everflow_service import DEFAULT_TIMEZONE_ID as BHM_TZ
+        try:
+            rows = pnl._bhm_everflow_rows(db, pnl._bhm_everflow_offer_map()[normalize_account_id(account_id)], since, until)
+        except Exception as exc:  # never treat missing revenue as $0
+            raise RevenueUnavailable(str(exc)) from exc
+        revenue: dict[str, dict[str, float]] = {}
+        for c in rows:
+            aid = str(c.get("sub3") or "")
+            if aid.isdigit():   # a Meta ad set id; blank / unexpanded macros stay in the P&L's unplaced revenue
+                d = _day(EverflowService._conversion_date(c, BHM_TZ))
+                revenue.setdefault(aid, {})[d] = revenue.get(aid, {}).get(d, 0.0) + float(c.get("revenue") or 0)
+        if total_spend >= 500 and not any(revenue.values()):
+            raise RevenueUnavailable(f"no revenue rows for ${total_spend:,.0f} of spend; refusing to read that as $0")
+        return revenue
 
     try:
         offers = pnl._everflow_offer_names_for_account(account_id)

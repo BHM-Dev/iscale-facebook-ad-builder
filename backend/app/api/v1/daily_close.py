@@ -56,7 +56,14 @@ def assemble_latest(db, accounts):
         return {"accounts": [], "combined": None, "pending": True}
     day = max(r["day"] for r in rows)
     same_day = [r for r in rows if r["day"] == day]
+    # An account that spent nothing that day and whose revenue couldn't be read (e.g. a BHM Everflow 429 on a
+    # vertical that isn't live yet) must not blank everyone's close: leave it out and flag the total as partial.
+    idle_unavailable = [r for r in same_day if not r.get("available") and not (r.get("spend") or 0)]
+    same_day = [r for r in same_day if r not in idle_unavailable]
     missing = [a for a in accounts if a not in {r["account_id"] for r in same_day}]
+    if not same_day:
+        return {"accounts": [], "combined": {"available": False, "reason": "Everflow unavailable", "day": day,
+                                             "partial": True, "missing_accounts": missing}}
     if any(not r.get("available") for r in same_day):
         combined = {"available": False, "reason": "Everflow unavailable", "day": day}
     else:

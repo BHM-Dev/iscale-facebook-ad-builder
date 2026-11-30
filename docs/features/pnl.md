@@ -70,6 +70,13 @@ Checked live against Meta and Everflow for today, yesterday and MTD (*verified i
 - **Not measured:** an actual browser page load (no signed-in session).
 
 ## Changelog
+- 2026-11-29 **Daily close + 9am brief cover HELOC and Home Equity.**
+  - `CLOSE_ACCOUNTS` now includes `act_375215180951288` and `act_994325837966073`.
+  - `revenue_by_adset_day` reads BHM Everflow for those accounts: rows with a numeric sub3, Eastern days (the same rows and days as their P&L), and the same "$500+ spend with no revenue = unavailable" guard.
+  - A revenue failure on an account that spent $0 that day no longer blanks the combined close. The account is left out, the total is marked partial, and the brief names the account. The health monitor doesn't alert on it.
+  - The brief's per-account line skips accounts with no spend and no revenue.
+  - Max CPL and proposals still cover the Switchboard accounts only.
+  - *Unit-tested* (new tests fail on the old code).
 - 2026-11-29 **Nada (4641) and Point (4670) mapped to Home Equity Investment** (`act_994325837966073`, with Splitero 4626), per Steve. P&L group renamed "LoanDepot / Nada / Point / Splitero". Revenue still filters to internal affiliates 232/125 (Nada already has Bright Offers traffic on affiliate 985, excluded). *Unit-tested*; first real Nada conversion still to be checked for sub3 = ad set.
 - 2026-11-29 **HELOC reads LoanDepot's media-buy offer 4642** as well as 4566. Internal (affiliate 232) HELOC conversions land on 4642 ("Media Buy Only", created ~11/06); without it, HELOC's first conversion ($30.80, sub3 = ad set HEL-W2-G) was missing and the account showed $0. Nada = offer 4641 and Point = offer 4670 are not mapped yet: waiting on which Meta account(s) they run in. Also fixed 5 Max CPL warm tests left on the old 30-day cache key by the 11/19 7-day change. *Unit-tested.*
 - 2026-11-18 Speed: the current month's Meta spend is pulled for all accounts in parallel and kept 5 min (was one

@@ -52,7 +52,10 @@ def collect_problems(db) -> dict[str, str]:
         for account_id in daily_close_service.close_accounts():
             rows = db.query(DailyCloseVersion).filter(DailyCloseVersion.account_id == account_id,
                                                       DailyCloseVersion.day == day).all()
-            if not any((r.payload or {}).get("available") for r in rows):
+            # An account that spent nothing that day is left out of the combined close when its revenue can't be
+            # read (daily_close.assemble_latest), so it isn't a missing close either.
+            idle = bool(rows) and all(not ((r.payload or {}).get("spend") or 0) for r in rows)
+            if not idle and not any((r.payload or {}).get("available") for r in rows):
                 # Key without the day: a close still missing at midnight must not read as "recovered".
                 problems[f"close:{account_id}"] = (
                     f"No available daily close for {account_id} on {day}"

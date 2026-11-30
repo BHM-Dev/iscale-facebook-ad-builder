@@ -12,7 +12,9 @@ from app.services import proposal_service
 from app.services.facebook_service import FacebookService
 
 logger = logging.getLogger(__name__)
-CLOSE_ACCOUNTS = ["act_521142087204815", "act_737291135429748"]
+# RHO Commercial + RHO 4 (Switchboard), plus Loan Depot - HELOC and Home Equity Investment (Nada / Point / Splitero,
+# BHM Everflow) since 2026-11-29: the non-insurance verticals carry December while Commercial is paused.
+CLOSE_ACCOUNTS = ["act_521142087204815", "act_737291135429748", "act_375215180951288", "act_994325837966073"]
 PT = ZoneInfo("America/Los_Angeles")
 
 

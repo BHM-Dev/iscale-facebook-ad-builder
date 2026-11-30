@@ -24,11 +24,12 @@ def test_close_lines_handles_unavailable_and_available():
     assert "revenue not in yet" in close_lines({"combined": {"day": "2026-11-10", "available": False}}, {})[0]
     close = {"combined": {"day": "2026-11-10", "available": True, "profit": -125.4, "spend": 6007, "roas": 0.98,
                           "leads": 157, "mtd": {"profit": 5153, "pace": 25767, "last_month_profit": 20000}},
-             "accounts": [{"account_id": "act_a", "available": True, "profit": 100},
-                          {"account_id": "act_b", "available": True, "profit": -225}]}
+             "accounts": [{"account_id": "act_a", "available": True, "profit": 100, "spend": 900, "revenue": 1000},
+                          {"account_id": "act_b", "available": True, "profit": -225, "spend": 225, "revenue": 0},
+                          {"account_id": "act_c", "available": True, "profit": 0, "spend": 0, "revenue": 0}]}
     lines = close_lines(close, {"act_a": "RHO Commercial", "act_b": "RHO 4"})
     assert lines[0] == "*Tue Nov 10 closed −$125* · $6,007 spend · 0.98x · 157 leads"
-    assert lines[2] == "RHO Commercial +$100 · RHO 4 −$225"
+    assert lines[2] == "RHO Commercial +$100 · RHO 4 −$225"     # act_c spent and earned nothing: left off
 
 
 def test_pipe_in_adset_name_does_not_break_the_link():
@@ -41,3 +42,10 @@ def test_reasons_cannot_inject_slack_mentions():
     row = _p("X", "budget_increase", 10)
     row.evidence["why"] = "<!channel> ping"
     assert "&lt;!channel&gt;" in raise_lines([row])[1]
+
+
+def test_partial_note_names_the_account():
+    close = {"combined": {"day": "2026-11-28", "available": True, "profit": 50, "spend": 100, "roas": 1.5, "leads": 3,
+                          "mtd": {}, "partial": True, "missing_accounts": ["act_994325837966073"]}, "accounts": []}
+    lines = close_lines(close, {"act_994325837966073": "Home Equity Investment"})
+    assert lines[-1] == "_Partial: revenue not read for Home Equity Investment_"
