@@ -681,7 +681,7 @@ Confirmed by Steve as noticeably faster after the fix.
 - [x] **Creative Enhancements coverage for `BulkMatchImport.jsx`/`BatchPushModal.jsx`/`PushToMetaModal.jsx`** — shipped and live-verified 2026-09-19 as part of the same pass above (`308b088`, `a33342a`, plus the `cf6af2a` deprecated-flag fix which applies to all three modes via the shared `CreativeEnhancementsPanel.jsx`). No further live-verification gap open.
 - [ ] Rule audit log (persistent trigger history with metric values)
 - [ ] Time-window restrictions on auto-pause rules
-- [ ] CI `alembic-round-trip` test fix — pre-existing failure
+- [x] CI `alembic-round-trip` — not failing: green on every Test Suite run since at least 2026-11-15 (checked 2026-11-30, 40 runs). The Nov 19–20 red runs were `backend-tests` (Max CPL warm tests, fixed in `acf23fb`).
 - [ ] Weekly UX audit cron posting to `#media-buys`
 
 ---
