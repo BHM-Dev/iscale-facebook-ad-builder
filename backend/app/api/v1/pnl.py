@@ -191,7 +191,7 @@ def _revenue_provider_for_account(account_id: str) -> str:
 BHM_EVERFLOW_ACCOUNT_OFFERS_ENV = "BHM_EVERFLOW_ACCOUNT_OFFERS"
 BHM_EVERFLOW_AFFILIATES_ENV = "BHM_EVERFLOW_INTERNAL_AFFILIATE_IDS"
 DEFAULT_BHM_EVERFLOW_ACCOUNT_OFFERS = {
-    "act_994325837966073": ["4626"],   # Splitero - HEI
+    "act_994325837966073": ["4626", "4641", "4670"],   # Home Equity Investment: Splitero 4626, Nada 4641, Point 4670 (Steve 2026-11-29)
     "act_375215180951288": ["4566", "4642"],   # Loan Depot - HELOC (4642 = media-buy-only offer)
 }
 DEFAULT_BHM_EVERFLOW_AFFILIATES = "232,125"
@@ -207,7 +207,7 @@ PNL_CAMPAIGNS = (
      "accounts": ("act_949433761196746", "act_1675586233224658")},
     {"key": "home_services", "vertical": "Trusted Home Service", "name": "Leafguard / Modernize",
      "accounts": ("act_287925406489877",)},
-    {"key": "home_equity", "vertical": "Home Equity", "name": "Splitero / LoanDepot",
+    {"key": "home_equity", "vertical": "Home Equity", "name": "LoanDepot / Nada / Point / Splitero",
      "accounts": ("act_994325837966073", "act_375215180951288")},
 )
 UNPLACED_CAMPAIGN_KEY = "unplaced"

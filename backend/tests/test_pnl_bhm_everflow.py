@@ -174,3 +174,9 @@ def test_heloc_reads_the_media_buy_offer_too(monkeypatch):
     from app.api.v1 import pnl
     monkeypatch.delenv(pnl.BHM_EVERFLOW_ACCOUNT_OFFERS_ENV, raising=False)
     assert pnl._bhm_everflow_offer_map()["act_375215180951288"] == {"4566", "4642"}
+
+
+def test_home_equity_account_reads_splitero_nada_and_point(monkeypatch):
+    """2026-11-29: Nada (4641) and Point (4670) run in the Home Equity Investment account alongside Splitero (4626)."""
+    monkeypatch.delenv(pnl.BHM_EVERFLOW_ACCOUNT_OFFERS_ENV, raising=False)
+    assert pnl._bhm_everflow_offer_map()["act_994325837966073"] == {"4626", "4641", "4670"}
