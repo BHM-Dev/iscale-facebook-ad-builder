@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { PauseCircle, PlayCircle, RefreshCw, AlertTriangle, TrendingDown, Target, Zap, ChevronDown, ChevronRight, TrendingUp, X, Repeat2, Sparkles, Tag, ChevronLeft, BarChart2, ShieldAlert, DollarSign, Check, Search, Rocket, MapPin } from 'lucide-react';
+import { PauseCircle, PlayCircle, RefreshCw, AlertTriangle, TrendingDown, Target, Zap, ChevronDown, ChevronRight, TrendingUp, X, Repeat2, Sparkles, ChevronLeft, BarChart2, ShieldAlert, DollarSign, Check, Search, Rocket, MapPin } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
 import { useSearchParams, useNavigate, useLocation } from 'react-router-dom';
 import { authFetch } from '../lib/facebookApi';
@@ -1653,7 +1653,7 @@ function RemixDrawer({ creative, brands, onClose, onLaunchWizard }) {
                   <option value="">— select brand —</option>
                   {brands.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
                 </select>
-                <p className="text-xs text-amber-600 mt-1">Tip: assign a brand to this campaign row to skip this step next time.</p>
+                
               </>
             )}
           </div>
@@ -1817,6 +1817,12 @@ export default function CampaignPerformance() {
   const [campaignFilter, setCampaignFilter] = useState(initialDeepLink.campaignFilter);
   const [groupByCampaign, setGroupByCampaign] = useState(() => localStorage.getItem('perfGroupByCampaign') !== 'false');
   const [filtersOpen, setFiltersOpen] = useState(false);
+  useEffect(() => {
+    if (!filtersOpen) return undefined;
+    const closeOnEscape = event => { if (event.key === 'Escape') setFiltersOpen(false); };
+    document.addEventListener('keydown', closeOnEscape);
+    return () => document.removeEventListener('keydown', closeOnEscape);
+  }, [filtersOpen]);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [proposalCount, setProposalCount] = useState(0);
   const [proposalsOpen, setProposalsOpen] = useState(() => {
@@ -1849,8 +1855,10 @@ export default function CampaignPerformance() {
     if (view === 'attention') return 'flagged';
     if (view === 'top-performers') return 'top_performers';
     if (view === 'refresh-soon') return 'refresh_soon';
-    if (searchParams.get('niche')) return 'all';
-    return 'all';
+    if (searchParams.get('niche') || searchParams.get('adsetId')) return 'all';
+    // 2026-11-30: ~700 ad sets per account, nearly all paused with no spend. Default to what's delivering or spent,
+    // so a just-launched ad set with $0 so far still shows.
+    return 'live';
   });
   const [sortBy, setSortBy] = useState(() => {
     const view = searchParams.get('view');
@@ -1928,7 +1936,6 @@ export default function CampaignPerformance() {
 
   // Brand assignment state — maps adset.id → { brand_id, brand_name }
   const [campaignBrands, setCampaignBrands] = useState({});
-  const [assigningBrand, setAssigningBrand] = useState(null); // adset.id currently being saved
 
   // Add-rule modal state
   const [showAddRuleModal, setShowAddRuleModal] = useState(false);
@@ -2384,24 +2391,6 @@ export default function CampaignPerformance() {
     finally { setSyncing(false); setSyncingRT(false); }
   };
 
-  const assignBrandToAdset = async (adsetId, brandId, brandName) => {
-    setAssigningBrand(adsetId);
-    try {
-      const res = await authFetch(`${API_BASE}/facebook/adsets/${adsetId}/brand`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ brand_id: brandId || null }),
-      });
-      if (!res.ok) { const e = await res.json(); throw new Error(e.detail || 'Failed'); }
-      setCampaignBrands(prev => ({
-        ...prev,
-        [adsetId]: brandId ? { brand_id: brandId, brand_name: brandName } : null,
-      }));
-      showSuccess(brandId ? `Brand assigned to ad set` : 'Brand removed from ad set');
-    } catch (e) { showError(e.message); }
-    finally { setAssigningBrand(null); }
-  };
-
   // Local DB budgets go stale (sync only refreshed them recently), so the confirm reads the live
   // value from Meta. Returns cents, or undefined when the live read failed (caller falls back to
   // the cached value and says so).
@@ -2645,6 +2634,8 @@ export default function CampaignPerformance() {
         const insight = bulkInsights?.[a.fb_adset_id];
         return (insight?.spend ?? 0) >= 50 && (insight?.redtrack?.roas ?? 0) > 0;
       });
+    } else if (statusFilter === 'live' && !nameSearch.trim()) {   // searching finds paused/no-spend ad sets too
+      list = list.filter(a => isActiveDelivery(a) || (!bulkInsightsError && (bulkInsights?.[a.fb_adset_id]?.spend ?? 0) > 0));
     } else if (statusFilter === 'has_spend' && !bulkInsightsError) {
       list = list.filter(a => (bulkInsights?.[a.fb_adset_id]?.spend ?? 0) > 0);
     } else if (statusFilter === 'flagged') {
@@ -2836,6 +2827,7 @@ export default function CampaignPerformance() {
       acc.spend += insight?.spend ?? 0;
       acc.leads += insight?.leads ?? 0;
       if (insight?.redtrack?.revenue != null) { acc.revenue += insight.redtrack.revenue; acc.revenueSeen = true; }
+      if (!isActiveDelivery(adset)) return acc;   // paused budgets aren't spending; summing them showed $23k/day on a paused account
       if (adset.campaign_budget_optimization === 'CBO' || adset.campaign_daily_budget) {
         const campaignKey = adset.fb_campaign_id || adset.campaign_id || `adset-${adset.id}`;
         if (!countedCboCampaigns.has(campaignKey)) {
@@ -3068,7 +3060,7 @@ export default function CampaignPerformance() {
 
   const activeFilterCount = [statusFilter !== 'all', nicheFilter, metricFilter.value !== ''].filter(Boolean).length;
   const filterChips = [
-    statusFilter !== 'all' && ['status', statusFilter === 'flagged' ? 'Needs attention' : statusFilter === 'top_performers' ? 'Top performers' : statusFilter === 'refresh_soon' ? 'Rotation queue' : statusFilter === 'over_max' ? 'Over Max CPL' : statusFilter === 'under_max' ? 'Under Max CPL' : statusFilter === 'no_max' ? 'No Max CPL' : `Status: ${statusFilter === 'ACTIVE' ? 'Active' : statusFilter === 'PAUSED' ? 'Paused' : 'Has spend'}`],
+    statusFilter !== 'all' && ['status', statusFilter === 'flagged' ? 'Needs attention' : statusFilter === 'top_performers' ? 'Top performers' : statusFilter === 'refresh_soon' ? 'Rotation queue' : statusFilter === 'over_max' ? 'Over Max CPL' : statusFilter === 'under_max' ? 'Under Max CPL' : statusFilter === 'no_max' ? 'No Max CPL' : `Status: ${statusFilter === 'ACTIVE' ? 'Active' : statusFilter === 'PAUSED' ? 'Paused' : statusFilter === 'live' ? (nameSearch.trim() ? 'Active or spent (off while searching)' : 'Active or spent') : 'Has spend'}`],
     nicheFilter && ['niche', `Niche: ${nicheFilter}`],
     campaignFilter && ['campaign', `Campaign: ${adsets.find(adset => String(adset.campaign_id ?? adset.fb_campaign_id ?? '') === campaignFilter)?.campaign_name || campaignFilter}`],
     nameSearch && ['search', `Search: ${nameSearch}`],
@@ -3131,7 +3123,7 @@ export default function CampaignPerformance() {
           <div className="relative">
             <button type="button" className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${activeFilterCount ? 'border-indigo-300 bg-indigo-50 text-indigo-700' : 'border-gray-200 bg-white text-gray-700'}`} onClick={() => setFiltersOpen(open => !open)}>Filters{activeFilterCount ? ` (${activeFilterCount})` : ''}</button>
             {filtersOpen && <div className="absolute right-0 top-9 z-40 w-72 space-y-2 rounded-xl border border-gray-200 bg-white p-3 shadow-xl">
-              <label className="block text-[11px] font-semibold text-gray-500">Status<select className="mt-1 w-full rounded-lg border border-gray-200 px-2 py-1.5 text-xs text-gray-700" value={['over_max', 'under_max', 'no_max'].includes(statusFilter) ? 'all' : statusFilter} onChange={event => applyStatusFilter(event.target.value)}><option value="all">All ad sets</option><option value="ACTIVE">Active only</option><option value="PAUSED">Paused only</option><option value="has_spend">Has spend</option></select></label>
+              <label className="block text-[11px] font-semibold text-gray-500">Status<select className="mt-1 w-full rounded-lg border border-gray-200 px-2 py-1.5 text-xs text-gray-700" value={['over_max', 'under_max', 'no_max'].includes(statusFilter) ? 'all' : statusFilter} onChange={event => applyStatusFilter(event.target.value)}><option value="all">All ad sets</option><option value="ACTIVE">Active only</option><option value="PAUSED">Paused only</option><option value="has_spend">Has spend</option><option value="live">Active or spent</option></select></label>
               <label className="block text-[11px] font-semibold text-gray-500">Niche<select className="mt-1 w-full rounded-lg border border-gray-200 px-2 py-1.5 text-xs" value={nicheFilter} onChange={event => { const value = event.target.value; setNicheFilter(value); setSearchParams(previous => { const next = new URLSearchParams(previous); if (value) next.set('niche', value); else next.delete('niche'); return next; }); }}><option value="">All niches</option>{[...new Set(adsets.map(adset => extractNiche(adset.name)).filter(Boolean))].sort().map(niche => <option key={niche}>{niche}</option>)}</select></label>
               <div className="flex gap-1"><select className="rounded-lg border border-gray-200 px-1.5 py-1 text-xs" value={metricFilter.metric} onChange={event => setMetricFilter(previous => ({ ...previous, metric: event.target.value }))}><option value="cpl">CPL</option><option value="spend">Spend</option><option value="roas">RT ROAS</option></select><select className="rounded-lg border border-gray-200 px-1.5 py-1 text-xs" value={metricFilter.operator} onChange={event => setMetricFilter(previous => ({ ...previous, operator: event.target.value }))}><option value="lt">&lt;</option><option value="gt">&gt;</option></select><input className="min-w-0 flex-1 rounded-lg border border-gray-200 px-2 py-1 text-xs" type="number" placeholder="value" value={metricFilter.value} onChange={event => setMetricFilter(previous => ({ ...previous, value: event.target.value }))} /></div>
               <div className="flex flex-wrap gap-1"><button type="button" className="rounded-full border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] text-amber-800" onClick={showRefreshSoon}>Rotation queue · {refreshSoonAdsets.length}</button><button type="button" className="rounded-full border border-orange-200 bg-orange-50 px-2 py-1 text-[11px] text-orange-800" onClick={() => applyStatusFilter('flagged')}>Needs attention</button><button type="button" className="rounded-full border border-green-200 bg-green-50 px-2 py-1 text-[11px] text-green-800" onClick={() => applyStatusFilter('top_performers')}>Top performers</button></div>
@@ -3178,7 +3170,7 @@ export default function CampaignPerformance() {
         )}
         {rtAdsError && <div role="status" className="mx-5 mb-4 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-xs text-gray-600">RedTrack creative-level data is unavailable: {rtAdsError}. Meta creative metrics remain available.</div>}
         {adsetsError && <div role="alert" className="mx-5 mb-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{adsetsError}. <button type="button" className="font-semibold underline" onClick={loadAdsets}>Retry ad sets</button></div>}
-        {(loadingAdsets || (bulkInsightsLoading && (['flagged', 'has_spend', 'top_performers', 'refresh_soon', 'over_max', 'under_max', 'no_max', 'roas'].includes(statusFilter) || sortBy === 'cpl' || sortBy === 'roas' || sortBy === 'over_max' || metricFilter.value !== ''))) ? (
+        {(loadingAdsets || (statusFilter === 'live' && visibleAdsets.length === 0 && bulkInsights == null && !bulkInsightsError) || (bulkInsightsLoading && ((statusFilter === 'live' && visibleAdsets.length === 0) || ['flagged', 'has_spend', 'top_performers', 'refresh_soon', 'over_max', 'under_max', 'no_max', 'roas'].includes(statusFilter) || sortBy === 'cpl' || sortBy === 'roas' || sortBy === 'over_max' || metricFilter.value !== ''))) ? (
           <div className="p-8 text-center text-gray-400 text-sm flex items-center justify-center gap-2">
             <RefreshCw size={14} className="animate-spin" /> Loading…
           </div>
@@ -3187,6 +3179,7 @@ export default function CampaignPerformance() {
             {nameSearch ? `No ad sets matching "${nameSearch}".` :
              metricFilter.value !== '' ? `No ad sets with ${metricFilter.metric.toUpperCase()} ${metricFilter.operator === 'lt' ? '<' : '>'} ${metricFilter.value}.` :
              statusFilter === 'has_spend' ? 'No ad sets with spend in this date range.' :
+             statusFilter === 'live' ? <>Nothing is delivering or spent in this date range. <button type="button" className="font-semibold text-indigo-600 hover:text-indigo-800" onClick={() => applyStatusFilter('all')}>Show all ad sets</button></> :
              statusFilter === 'top_performers' ? 'No ad sets with at least $50 spend and positive ROAS in this date range.' :
              statusFilter === 'refresh_soon' ? 'No active profitable ad sets are ready to rotate yet.' :
              statusFilter === 'flagged' ? 'No flagged ad sets — everything looks healthy.' :
@@ -3226,7 +3219,7 @@ export default function CampaignPerformance() {
                 <span className="text-sm font-bold text-gray-900">
                   {bulkInsightsLoading ? '--' : formatMoneyCell(visibleSummary.dailyBudget)}
                 </span>
-                <div className="text-[10px] text-gray-400 ">Daily</div>
+                <div className="text-[10px] text-gray-400 ">Active daily</div>
               </div>
             </div>
             {renderedGroups.map(group => {
@@ -3426,7 +3419,6 @@ export default function CampaignPerformance() {
                             <th className="px-3 py-2.5 text-right">Max CPL</th>
                             <th className="px-3 py-2.5 text-right">ROAS</th>
                             <th className="px-3 py-2.5 text-right">Profit</th>
-                            <th className="px-3 py-2.5 min-[1800px]:group-data-[rail=open]/perf:hidden">Brand</th>
                             <th className="sticky right-0 z-10 bg-white px-3 py-2.5 text-right shadow-[-6px_0_6px_-6px_rgba(0,0,0,0.12)]">Actions</th>
                           </tr>
                         </thead>
@@ -3447,8 +3439,6 @@ export default function CampaignPerformance() {
                             const adsetRules = rules.filter(r => r.adset_id === adset.id);
                             const triggeredRule = adsetRules.find(r => r.triggered_at);
                             const activeRule = adsetRules.find(r => r.is_active && !r.triggered_at);
-                            const cb = campaignBrands[adset.id];
-                            const isAssigning = assigningBrand === adset.id;
                             const isHighlighted = highlightedAdsetId === adset.fb_adset_id;
                             const isRefreshCandidate = isRefreshSoonAdset(adset, d, isActiveDelivery(adset));
                             const refreshAgeDays = isRefreshCandidate ? adsetAgeDays(adset.start_time) : null;
@@ -3579,26 +3569,6 @@ export default function CampaignPerformance() {
                                     )}
                                   </td>
                                   <td className={`px-3 py-3 text-right font-semibold align-middle ${profitCellClass(rowProfit)}`}>{bulkInsightsLoading && !d ? '--' : formatMoneyCell(rowProfit)}</td>
-                                  <td className="px-3 py-3 align-middle min-[1800px]:group-data-[rail=open]/perf:hidden">
-                                    <span className="relative inline-block" onClick={e => e.stopPropagation()}>
-                                      <select
-                                        value={cb?.brand_id || ''}
-                                        disabled={isAssigning}
-                                        onChange={e => {
-                                          const selected = brands.find(b => b.id === e.target.value);
-                                          assignBrandToAdset(adset.id, e.target.value || null, selected?.name || null);
-                                        }}
-                                        className={`text-xs px-2 py-0.5 rounded-full border cursor-pointer appearance-none pr-5 max-w-[130px] ${
-                                          cb ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-gray-50 text-gray-400 border-gray-200 hover:border-blue-300'
-                                        } disabled:opacity-50`}
-                                        title="Assign brand to this ad set"
-                                      >
-                                        <option value="">{isAssigning ? 'Saving...' : '+ Brand'}</option>
-                                        {brands.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
-                                      </select>
-                                      {cb && <Tag size={9} className="absolute right-1.5 top-1/2 -translate-y-1/2 text-blue-400 pointer-events-none" />}
-                                    </span>
-                                  </td>
                                   <td className={`sticky right-0 z-10 px-3 py-3 align-middle shadow-[-6px_0_6px_-6px_rgba(0,0,0,0.12)] ${isHighlighted ? "bg-indigo-50" : "bg-white"}`}>
                                     <div className="flex justify-end items-center gap-1.5">
                                       <button
@@ -3647,7 +3617,7 @@ export default function CampaignPerformance() {
                                 </tr>
                                 {isExpanded && (
                                   <tr className="bg-gray-50/40">
-                                    <td colSpan={11} className="px-6 pb-4 pt-2 border-t border-gray-100">
+                                    <td colSpan={10} className="px-6 pb-4 pt-2 border-t border-gray-100">
                                       {isRefreshCandidate && (
                                         <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
                                           <p><span className="font-semibold">Rotation ready:</span> this ad set started about {refreshAgeDays} days ago, has {formatMoney(d?.spend)} in the selected period, and RT ROAS of {rowRoas != null ? `${Number(rowRoas).toFixed(2)}x` : '—'}. A <span className="font-semibold">Source ad</span> must be active in Meta, have leads, and meet RT ROAS ≥1.00x in this period; otherwise the table asks for manual review.</p>

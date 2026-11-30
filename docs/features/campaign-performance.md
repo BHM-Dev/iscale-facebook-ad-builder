@@ -64,6 +64,18 @@ API: `backend/app/api/v1/{facebook,auto_pause}.py`; Meta calls: `backend/app/ser
 - Status overrides (local optimistic state) are not cleared by Sync.
 
 ## Changelog (newest first)
+- 2026-11-30 Layout walk on the live app (the Phase 1 keep/remove pass). Changes: the list opens on **Active or spent**
+  (actively delivering, or spent in the date range, so a just-launched $0 ad set still shows) (RHO Commercial showed 214 campaigns / 718 ad sets, nearly all paused with no spend); the
+  chip removes it, an empty range offers "Show all ad sets", search still finds every ad set, and proposal jumps /
+  `adsetId` / `niche` links open on All. The Visible total budget counts **active delivery only** ("Active daily";
+  it summed paused budgets to $23,635/day on a paused account). The **Brand column is removed**: 2 of 1,013 ad sets
+  ever had a brand (last April), and at 1440px it pushed Profit under the sticky Actions column; the Remix drawer
+  still reads an existing brand. The close strip says **All accounts** (it is the combined close whatever account is
+  selected) and the Details footnote says Everflow, not Switchboard. Escape closes the Filters popover. Kept as
+  built: tabs, toolbar chips, Max CPL goal line, proposals rail, Total row, effective status. Found, not changed:
+  HELOC / Home Equity rows show no ROAS or profit because rows read RedTrack only (P&L and the close use
+  Everflow). Phone width not checked (the Chrome window would not resize below laptop width). *Unit-tested only
+  until the post-deploy check below.*
 - 2026-11-19 Max CPL prices revenue per lead over the **last 7 complete days**, not 30 (Steve). Switchboard lead
   values fell mid-November after a buyer change (RHO revenue per lead $40.90 on Nov 1-10, $35.81 on Nov 11-17,
   $32.03 on Nov 18), and the 30-day window still priced Max CPL off early-month values. Niches under 40 leads in

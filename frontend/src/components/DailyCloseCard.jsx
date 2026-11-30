@@ -61,7 +61,7 @@ export default function DailyCloseCard({ accountNames = {}, variant = 'full' }) 
     <div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="text-sm font-semibold text-gray-900">Yesterday’s close · {label} (PT)</h2><p className="text-xs text-gray-500">Revenue as of {asOf || '—'} ET{since != null && ` · ${signed(since)} since first read`}</p></div><button type="button" onClick={copy} title="Copy close for Slack" className="rounded-lg border border-gray-200 px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-50">Copy for Slack</button></div>
     <div className="mt-4 flex flex-wrap gap-x-7 gap-y-3 text-sm"><div><div className="text-xs text-gray-500">Spend</div><strong>{money(close.spend, 2)}</strong></div><div><div className="text-xs text-gray-500">Revenue</div><strong>{money(close.revenue, 2)}</strong></div><div><div className="text-xs text-gray-500">Profit</div><strong className={close.profit >= 0 ? 'text-emerald-700' : 'text-red-600'}>{signed(close.profit)}</strong></div><div><div className="text-xs text-gray-500">ROAS</div><strong>{close.roas == null ? '—' : `${Number(close.roas).toFixed(2)}x`}</strong></div><div><div className="text-xs text-gray-500">Leads</div><strong>{Number(close.leads || 0).toLocaleString()}</strong></div></div>
     <div className="mt-3 border-t border-gray-100 pt-3 text-xs text-gray-600">{(data.accounts || []).map(row => <span key={row.account_id} className="mr-4">{accountNames[row.account_id] || row.account_id} {!row.available ? 'revenue not in yet' : row.spend ? `${signed(row.profit)} (${row.roas == null ? '—' : `${Number(row.roas).toFixed(2)}x`})` : '—'}</span>)}</div>
-    <p className="mt-3 text-xs text-gray-600">Month to date {signed(close.mtd?.profit)} · {close.mtd?.days_elapsed} days · pacing {signed(close.mtd?.pace)} vs last month {signed(close.mtd?.last_month_profit)} <span className="text-gray-400">(Meta spend vs Switchboard revenue, before other costs)</span></p>
+    <p className="mt-3 text-xs text-gray-600">Month to date {signed(close.mtd?.profit)} · {close.mtd?.days_elapsed} days · pacing {signed(close.mtd?.pace)} vs last month {signed(close.mtd?.last_month_profit)} <span className="text-gray-400">(Meta spend vs Everflow revenue, before other costs)</span></p>
     {close.partial && <p className="mt-2 text-xs text-amber-700">Missing {close.missing_accounts.map(a => accountNames[a] || a).join(', ')} — totals cover the other accounts only.</p>}
     {close.movers_unavailable && <p className="mt-2 text-xs text-gray-400">Ad-set movers unavailable for this read.</p>}
     <div className="mt-3 grid gap-4 border-t border-gray-100 pt-3 text-xs sm:grid-cols-2">
@@ -79,7 +79,7 @@ export default function DailyCloseCard({ accountNames = {}, variant = 'full' }) 
     : '';
   return <>
     <section className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm text-gray-700 shadow-sm" data-testid="daily-close-strip">
-      <span className="font-semibold text-gray-900">{label} closed</span>
+      <span className="font-semibold text-gray-900" title="All tracked accounts combined, whichever account is selected above">All accounts · {label} closed</span>
       <span className={close.profit >= 0 ? 'font-bold text-emerald-700' : 'font-bold text-red-600'}>{signed(close.profit)}</span>
       <span className="text-gray-300">·</span><span>{money(close.spend)} spend</span>
       <span className="text-gray-300">·</span><span>{close.roas == null ? '—' : `${Number(close.roas).toFixed(2)}x`}</span>
