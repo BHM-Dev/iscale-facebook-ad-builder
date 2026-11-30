@@ -626,7 +626,8 @@ def get_insights_bulk(
     Use this instead of calling /insights/{id} per row — dramatically faster.
     """
     ad_account_id = _resolve_scoped_default_account(current_user, ad_account_id)
-    can_read_pnl = current_user.has_permission("pnl:read") if include_niche_summary else None
+    # Billable revenue (niche summary, and the Everflow revenue on BHM-offer accounts' rows) needs pnl:read.
+    can_read_pnl = current_user.has_permission("pnl:read")
     if include_niche_summary and ad_account_id:
         norm = normalize_account_id(ad_account_id)
         # Only accounts we actually have ad sets for are worth warming (an arbitrary id would just fail every 5 min).
@@ -655,12 +656,14 @@ def build_insights_bulk(db, ad_account_id, date_preset="last_7d", date_from=None
     else:
         date_from_str, date_to_str = RedTrackService.preset_to_dates(date_preset)
 
+    from app.api.v1.pnl import _revenue_provider_for_account
+    bhm_revenue_account = bool(ad_account_id) and _revenue_provider_for_account(ad_account_id) == "bhm_everflow"
     cache_key = (
         normalize_account_id(ad_account_id) if ad_account_id else ad_account_id,   # same key for "123" and "act_123"
         date_from_str,
         date_to_str,
         include_niche_summary,
-        can_read_pnl if include_niche_summary else None,
+        bool(can_read_pnl) if (include_niche_summary or bhm_revenue_account) else None,
     )
     cached = _read_insights_bulk_cache(cache_key, refresh or warm_ttl is not None)
     if cached is not None:
@@ -674,9 +677,11 @@ def build_insights_bulk(db, ad_account_id, date_preset="last_7d", date_from=None
             # The niche table joins Meta and Everflow by the same explicit
             # Pacific calendar dates. Avoid letting Meta's account timezone
             # choose a different window for today/yesterday presets.
-            date_preset=date_preset if not include_niche_summary else "custom",
-            date_from=date_from if not include_niche_summary else date_from_str,
-            date_to=date_to if not include_niche_summary else date_to_str,
+            # BHM-revenue accounts too: Everflow revenue is read for date_from_str..date_to_str, and Meta's own
+            # last_Nd presets exclude today, which would set today's revenue against spend that leaves it out.
+            date_preset=date_preset if not (include_niche_summary or bhm_revenue_account) else "custom",
+            date_from=date_from if not (include_niche_summary or bhm_revenue_account) else date_from_str,
+            date_to=date_to if not (include_niche_summary or bhm_revenue_account) else date_to_str,
             refresh=refresh,
         )
     except RuntimeError as e:
@@ -773,6 +778,37 @@ def build_insights_bulk(db, ad_account_id, date_preset="last_7d", date_from=None
             "quality_rate": float(rt.quality_rate)  if rt.quality_rate is not None else None,
             "synced_at":    rt.synced_at.isoformat() if rt.synced_at   else None,
         }
+
+    # LoanDepot / Home Equity accounts (2026-11-30): RedTrack doesn't track these offers, so the rows read BHM's own
+    # Everflow instead: the same per-ad-set revenue (sub3 = ad set id, internal affiliates, Eastern days) that the
+    # P&L and the daily close use. It goes in the same `redtrack` slot the page already reads, tagged
+    # source="everflow". If Everflow can't be read the slot stays empty ("--"), never $0.
+    if bhm_revenue_account:
+        rt_by_adset = {}
+        if can_read_pnl:
+            from app.services.proposal_service import RevenueUnavailable, revenue_by_adset_day
+            total_spend = sum(float((m or {}).get("spend") or 0) for m in bulk.values())
+            try:
+                by_day = revenue_by_adset_day(db, ad_account_id, date.fromisoformat(date_from_str),
+                                              date.fromisoformat(date_to_str), total_spend=total_spend)
+            except RevenueUnavailable as exc:
+                logger.warning("BHM Everflow row revenue unavailable for %s: %s", ad_account_id, exc)
+            except Exception:   # a malformed row must blank revenue, never 500 the Meta stats
+                logger.exception("BHM Everflow row revenue failed for %s", ad_account_id)
+            else:
+                # Only this account's ad sets (Meta rows + ones we've synced), as the P&L does.
+                known = scoped_rt_adset_ids if scoped_rt_adset_ids is not None else set(bulk)
+                ef_rev = {aid: sum(days.values()) for aid, days in by_day.items() if aid in known}
+                for fb_adset_id in set(bulk) | set(ef_rev):
+                    spend = float((bulk.get(fb_adset_id) or {}).get("spend") or 0)
+                    revenue = round(ef_rev.get(fb_adset_id, 0.0), 2)
+                    rt_by_adset[fb_adset_id] = {
+                        "conversions": None, "revenue": revenue, "cost": None,
+                        "profit": round(revenue - spend, 2),
+                        "roas": round(revenue / spend, 4) if spend > 0 else None,
+                        "cpl": None, "clicks": None, "quality_rate": None, "synced_at": None,
+                        "source": "everflow",
+                    }
 
     # Merge redtrack into each bulk row; also include adsets with no Meta spend
     result = {}

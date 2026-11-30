@@ -3564,7 +3564,7 @@ export default function CampaignPerformance() {
                                     {bulkInsightsLoading && !d ? '--' : (
                                       <span>
                                         {formatRoasCell(rowRoas)}
-                                        {rt?.roas != null && <span className="ml-1 text-[10px] font-medium text-blue-400">RT</span>}
+                                        {rt?.roas != null && <span className="ml-1 text-[10px] font-medium text-blue-400" title={rt.source === 'everflow' ? 'Revenue from Everflow (same as Profit/Loss)' : 'Revenue from RedTrack'}>{rt.source === 'everflow' ? 'EF' : 'RT'}</span>}
                                       </span>
                                     )}
                                   </td>
@@ -3642,10 +3642,10 @@ export default function CampaignPerformance() {
                                           ))}
                                           {rt && (
                                             <>
-                                              <span className="text-[10px] font-semibold text-blue-400 self-center w-8 ml-2">RT</span>
+                                              <span className="text-[10px] font-semibold text-blue-400 self-center w-8 ml-2">{rt.source === 'everflow' ? 'EF' : 'RT'}</span>
                                               {[
                                                 { l: 'Convs', v: rt.conversions ?? '—' },
-                                                { l: 'Quality', v: rt.quality_rate != null ? `${(rt.quality_rate * 100).toFixed(0)}%` : d.leads > 0 ? `${((rt.conversions / d.leads) * 100).toFixed(0)}%` : '—', bad: (rt.quality_rate ?? 1) < 0.5 },
+                                                { l: 'Quality', v: rt.quality_rate != null ? `${(rt.quality_rate * 100).toFixed(0)}%` : rt.conversions != null && d.leads > 0 ? `${((rt.conversions / d.leads) * 100).toFixed(0)}%` : '—', bad: (rt.quality_rate ?? 1) < 0.5 },
                                                 { l: 'Revenue', v: rt.revenue != null ? `$${rt.revenue.toFixed(2)}` : '—' },
                                                 { l: 'Profit', v: rt.profit != null ? `$${rt.profit.toFixed(2)}` : '—', bad: rt.profit != null && rt.profit < 0 },
                                               ].map(({ l, v, bad }) => (

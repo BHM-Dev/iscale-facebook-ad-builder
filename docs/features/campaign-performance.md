@@ -64,6 +64,12 @@ API: `backend/app/api/v1/{facebook,auto_pause}.py`; Meta calls: `backend/app/ser
 - Status overrides (local optimistic state) are not cleared by Sync.
 
 ## Changelog (newest first)
+- 2026-11-30 HELOC (`act_375215180951288`) and Home Equity (`act_994325837966073`) rows show **Everflow revenue**:
+  ROAS, Profit and the Visible total come from BHM's own Everflow (sub3 = ad set id, internal affiliates, Eastern
+  days), via the same `revenue_by_adset_day` the P&L and the daily close use, so they reconcile. RedTrack doesn't
+  track these offers, so the rows were blank before. The ROAS cell is tagged **EF** instead of RT. Needs `pnl:read`
+  (billable revenue); if Everflow can't be read the rows stay `--`, never $0. Commercial / RHO 4 still read RedTrack.
+  *Unit-tested only until the post-deploy check.*
 - 2026-11-30 Layout walk on the live app (the Phase 1 keep/remove pass). Changes: the list opens on **Active or spent**
   (actively delivering, or spent in the date range, so a just-launched $0 ad set still shows) (RHO Commercial showed 214 campaigns / 718 ad sets, nearly all paused with no spend); the
   chip removes it, an empty range offers "Show all ad sets", search still finds every ad set, and proposal jumps /
