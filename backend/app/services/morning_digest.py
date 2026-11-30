@@ -55,8 +55,14 @@ def close_lines(close: dict, account_names: dict) -> list[str]:
     if len(per) > 1:
         lines.append(" · ".join(per))
     if combined.get("partial"):
-        names = [account_names.get(a, a) for a in (combined.get('missing_accounts') or [])]
-        lines.append(f"_Partial: revenue not read for {', '.join(names)}_")
+        unread = set(combined.get("unread_accounts") or [])
+        missing = combined.get("missing_accounts") or []
+        parts = []
+        if [a for a in missing if a in unread]:
+            parts.append("revenue not read for " + ", ".join(account_names.get(a, a) for a in missing if a in unread))
+        if [a for a in missing if a not in unread]:
+            parts.append("no close yet for " + ", ".join(account_names.get(a, a) for a in missing if a not in unread))
+        lines.append(f"_Partial: {'; '.join(parts)}_")
     return lines
 
 
@@ -87,7 +93,8 @@ def build_digest(db) -> str:
     from app.services.health_monitor import collect_problems
 
     accounts = daily_close_service.close_accounts()
-    names = {"act_521142087204815": "RHO Commercial", "act_737291135429748": "RHO 4"}
+    names = {"act_521142087204815": "RHO Commercial", "act_737291135429748": "RHO 4",
+             "act_375215180951288": "HELOC", "act_994325837966073": "Home Equity"}
 
     lines = close_lines(assemble_latest(db, accounts), names)
     lines.append("")

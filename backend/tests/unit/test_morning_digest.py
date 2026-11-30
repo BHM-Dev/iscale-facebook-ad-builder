@@ -46,6 +46,7 @@ def test_reasons_cannot_inject_slack_mentions():
 
 def test_partial_note_names_the_account():
     close = {"combined": {"day": "2026-11-28", "available": True, "profit": 50, "spend": 100, "roas": 1.5, "leads": 3,
-                          "mtd": {}, "partial": True, "missing_accounts": ["act_994325837966073"]}, "accounts": []}
-    lines = close_lines(close, {"act_994325837966073": "Home Equity Investment"})
-    assert lines[-1] == "_Partial: revenue not read for Home Equity Investment_"
+                          "mtd": {}, "partial": True, "missing_accounts": ["act_994325837966073", "act_375215180951288"],
+                          "unread_accounts": ["act_994325837966073"]}, "accounts": []}
+    lines = close_lines(close, {"act_994325837966073": "Home Equity", "act_375215180951288": "HELOC"})
+    assert lines[-1] == "_Partial: revenue not read for Home Equity; no close yet for HELOC_"

@@ -54,6 +54,7 @@ def test_idle_account_revenue_failure_does_not_blank_the_close(monkeypatch):
     out = daily_close.assemble_latest(MagicMock(), ["act_rho", HEI])
     assert out["combined"]["available"] is True and out["combined"]["profit"] == 50.0
     assert out["combined"]["partial"] is True and out["combined"]["missing_accounts"] == [HEI]
+    assert out["combined"]["unread_accounts"] == [HEI]
 
 
 def test_spending_account_revenue_failure_still_blocks(monkeypatch):

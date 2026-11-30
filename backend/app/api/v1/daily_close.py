@@ -63,7 +63,8 @@ def assemble_latest(db, accounts):
     missing = [a for a in accounts if a not in {r["account_id"] for r in same_day}]
     if not same_day:
         return {"accounts": [], "combined": {"available": False, "reason": "Everflow unavailable", "day": day,
-                                             "partial": True, "missing_accounts": missing}}
+                                             "partial": True, "missing_accounts": missing,
+                                             "unread_accounts": [r["account_id"] for r in idle_unavailable]}}
     if any(not r.get("available") for r in same_day):
         combined = {"available": False, "reason": "Everflow unavailable", "day": day}
     else:
@@ -83,6 +84,7 @@ def assemble_latest(db, accounts):
                     "movers_unavailable": any(r.get("movers_unavailable") for r in same_day)}
     combined["partial"] = bool(missing)
     combined["missing_accounts"] = missing
+    combined["unread_accounts"] = [r["account_id"] for r in idle_unavailable]
     return {"accounts": same_day, "combined": combined}
 
 
