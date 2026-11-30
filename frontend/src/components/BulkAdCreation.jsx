@@ -1947,6 +1947,7 @@ const BulkAdCreation = ({ onNext, onBack }) => {
             let ambiguousStop = false;
             let attempted = 0;
             const outcomeErrors = [];
+            const failedRows = [];   // { id, name, error } — listed by name on the summary panel
             const reportOutcome = (outcome) => postLaunchOutcome({
                 outcome,
                 attempted,
@@ -1994,6 +1995,7 @@ const BulkAdCreation = ({ onNext, onBack }) => {
                     // creation failure. If this still happens, fail this ad loudly
                     // rather than silently dropping it into an undefined ad set.
                     setErrors(prev => [...prev, `Skipped ${ad.name}: no ad set was created for its media.`]);
+                    failedRows.push({ id: ad.id, name: ad.name, error: 'no ad set was created for its media' });
                     failedCount++;
                     continue;
                 }
@@ -2130,6 +2132,7 @@ const BulkAdCreation = ({ onNext, onBack }) => {
                     console.error(`Error creating ad ${ad.name}:`, error);
                     setErrors(prev => [...prev, `Failed to create ${ad.name}: ${error.message}`]);
                     outcomeErrors.push(`${ad.name}: ${error.message}`);
+                    failedRows.push({ id: ad.id, name: ad.name, error: error.message });
                     failedCount++;
 
                     // A Meta ad exists but the local mirror failed. Stop the
@@ -2138,7 +2141,7 @@ const BulkAdCreation = ({ onNext, onBack }) => {
                     // one is not reconciled, and a blind retry could duplicate it.
                     if (metaCreatedAdId) {
                         persistReconciliationBlock(error.message, [...createdAdIds, ad.id], auxiliaryMetaMutationStarted, [...createdMetaAdIds, metaCreatedAdId]);
-                        setLaunchOutcome({ total: launchAds.length, createdIndexes: [...createdIndexes], createdAdIds: [...createdAdIds], createdButUnmirroredAdIds: [ad.id], attemptedAdIds: launchAds.slice(0, i + 1).map(item => item.id), stoppedAtIndex: i });
+                        setLaunchOutcome({ total: launchAds.length, createdIndexes: [...createdIndexes], createdAdIds: [...createdAdIds], createdButUnmirroredAdIds: [ad.id], attemptedAdIds: launchAds.slice(0, i + 1).map(item => item.id), stoppedAtIndex: i, failedRows: [...failedRows] });
                         break;
                     }
 
@@ -2149,7 +2152,7 @@ const BulkAdCreation = ({ onNext, onBack }) => {
                     const adMetaMutationStarted = Boolean(error.metaMutationStarted);
                     if (isRateLimitError(error) && !adMetaMutationStarted) {
                         rateLimited = true;
-                        setLaunchOutcome({ total: launchAds.length, createdIndexes: [...createdIndexes], createdAdIds: [...createdAdIds], attemptedAdIds: launchAds.slice(0, i + 1).map(item => item.id), stoppedAtIndex: i });
+                        setLaunchOutcome({ total: launchAds.length, createdIndexes: [...createdIndexes], createdAdIds: [...createdAdIds], attemptedAdIds: launchAds.slice(0, i + 1).map(item => item.id), stoppedAtIndex: i, failedRows: [...failedRows] });
 
                         // Read the wait estimate NOW, not from the pre-flight
                         // check. That reading was taken before the batch started
@@ -2181,7 +2184,7 @@ const BulkAdCreation = ({ onNext, onBack }) => {
                         ambiguousStop = true;
                         if (isRateLimitError(error)) rateLimited = true;
                         persistReconciliationBlock(error.message, [...createdAdIds, ad.id], auxiliaryMetaMutationStarted, [...createdMetaAdIds, metaCreatedAdId]);
-                        setLaunchOutcome({ total: launchAds.length, createdIndexes: [...createdIndexes], createdAdIds: [...createdAdIds], uncertainAdIds: [ad.id], attemptedAdIds: launchAds.slice(0, i + 1).map(item => item.id), stoppedAtIndex: i });
+                        setLaunchOutcome({ total: launchAds.length, createdIndexes: [...createdIndexes], createdAdIds: [...createdAdIds], uncertainAdIds: [ad.id], attemptedAdIds: launchAds.slice(0, i + 1).map(item => item.id), stoppedAtIndex: i, failedRows: [...failedRows] });
                         setErrors(prev => [...prev, `Meta may have created part of this ad. Reconcile ad ${ad.name} in Ads Manager before retrying.`]);
                         break;
                     }
@@ -2249,6 +2252,9 @@ const BulkAdCreation = ({ onNext, onBack }) => {
                 setTimeout(() => { onNext(); }, 1500);
             } else {
                 reportOutcome(createdIndexes.length > 0 ? 'partial' : 'failed');
+                // The loop ran to the end with some rows failing cleanly: show the same created/failed summary the
+                // stop paths show, so the failed ads are listed by name instead of only as raw error lines.
+                setLaunchOutcome({ total: launchAds.length, createdIndexes: [...createdIndexes], createdAdIds: [...createdAdIds], attemptedAdIds: launchAds.map(item => item.id), failedRows: [...failedRows] });
                 if (createdAdIds.length > 0 || auxiliaryMetaMutationStarted || !campaignData.isExisting || !adsetData.isExisting) {
                     persistReconciliationBlock('This batch partially completed. Reconcile the created rows and ad sets before starting another batch.', createdAdIds, auxiliaryMetaMutationStarted, createdMetaAdIds);
                 }
@@ -2745,7 +2751,7 @@ const BulkAdCreation = ({ onNext, onBack }) => {
                             // ads still missing from Meta.
                             let outcome = null;
                             if (launchOutcome) {
-                                if (launchOutcome.createdAdIds?.includes(ad.id) || launchOutcome.createdIndexes?.includes(index)) {
+                                if (launchOutcome.createdAdIds?.includes(ad.id)) {   // by id: launchAds indexes shift after a reset-and-exclude
                                     outcome = { label: 'Created', cls: 'bg-emerald-100 text-emerald-700' };
                                 } else if (launchOutcome.createdButUnmirroredAdIds?.includes(ad.id)) {
                                     outcome = { label: 'Created in Meta — reconcile', cls: 'bg-amber-100 text-amber-900' };
@@ -3027,7 +3033,7 @@ const BulkAdCreation = ({ onNext, onBack }) => {
                         <div className="mt-6 space-y-3">
                             {launchOutcome && (
                                 <div className="bg-gray-50 border border-gray-200 rounded-lg px-4 py-3 text-sm text-gray-700">
-                                    Launch stopped after {metaTouchedCount} of {launchOutcome.total ?? activeAds.length} ads reached Meta.
+                                    {launchOutcome.stoppedAtIndex == null ? 'Launch finished with failures:' : 'Launch stopped after'} {metaTouchedCount} of {launchOutcome.total ?? activeAds.length} ads reached Meta.
                                     {' '}{metaTouchedCount} ad{metaTouchedCount !== 1 ? 's were' : ' was'} created or may have been created; the rest failed or were not attempted — see below.
                                     <div className="mt-2 text-xs font-semibold text-gray-900">Do not replay the whole batch. Reconcile any created or uncertain rows in Ads Manager first, then use “Retry remaining ads” only when this screen confirms it is safe.</div>
                                     <div className="mt-3 grid gap-1 text-xs">
@@ -3039,9 +3045,18 @@ const BulkAdCreation = ({ onNext, onBack }) => {
                                             const row = activeAds.find(ad => ad.id === id);
                                             return <div key={`unknown-${id}`} className="text-amber-800"><strong>Unknown:</strong> {row?.name || id} — reconcile in Ads Manager</div>;
                                         })}
-                                        {errors.length > 0 && (launchOutcome.total ?? activeAds.length) - metaTouchedCount > 0 && (
-                                            <div className="text-red-800"><strong>Failed or not attempted:</strong> {Math.max(0, (launchOutcome.total ?? activeAds.length) - metaTouchedCount)} row{(launchOutcome.total ?? activeAds.length) - metaTouchedCount !== 1 ? 's' : ''}</div>
-                                        )}
+                                        {(() => {
+                                            const touched = new Set([...(launchOutcome.createdAdIds || []), ...(launchOutcome.createdButUnmirroredAdIds || []), ...(launchOutcome.uncertainAdIds || [])]);
+                                            const failed = (launchOutcome.failedRows || []).filter(row => !touched.has(row.id));
+                                            const total = launchOutcome.total ?? activeAds.length;
+                                            const notAttempted = Math.max(0, total - (launchOutcome.attemptedAdIds?.length ?? total));
+                                            const unlisted = Math.max(0, total - metaTouchedCount - failed.length - notAttempted);
+                                            return <>
+                                                {failed.map(row => <div key={`failed-${row.id}`} className="text-red-800"><strong>Failed:</strong> {row.name || row.id} — not created{row.error ? `: ${row.error}` : ''}</div>)}
+                                                {notAttempted > 0 && <div className="text-gray-600"><strong>Not attempted:</strong> {notAttempted} row{notAttempted !== 1 ? 's' : ''} after the stop</div>}
+                                                {unlisted > 0 && <div className="text-red-800"><strong>Failed or not attempted:</strong> {unlisted} row{unlisted !== 1 ? 's' : ''}</div>}
+                                            </>;
+                                        })()}
                                     </div>
                                 </div>
                             )}

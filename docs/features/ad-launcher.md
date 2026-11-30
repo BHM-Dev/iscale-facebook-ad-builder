@@ -42,6 +42,12 @@ tools remain available as secondary options for teams that need to create new as
 - Codex working brief: [`CODEX_BRIEF_launcher-ux.md`](../../CODEX_BRIEF_launcher-ux.md).
 
 ## Changelog (newest first)
+- 2026-11-30 Partial launches list **failed ads by name** with Meta's reason. A batch where some ads failed
+  cleanly while the loop finished (no throttle, no uncertain write) never set the launch summary, so the panel and
+  the per-row Created / Failed / Not attempted badges did not appear — only raw error lines. It now records the same
+  summary as the stop paths; the panel adds "Failed: <ad> — not created: <reason>" rows and a "Not attempted" count.
+  Context: 0 failed or partial launches in launch_outcomes over the prior 45 days (101 batches, ~480 ads). *Unit
+  tests pass; not exercised live (a real failure can't be forced safely on Meta).*
 - 2026-11-20 **Drive check ignore list** (`drive_sync_state` key `check_ignored_packages`, `services/drive_check_ignore.py`).
   - **What it does:** the nightly check skips the listed packages, and copy health shows them as excluded ("not a launch package"), not as problems. Their files still sync and can still be picked.
   - **Entry format:** `{folder_id, path, why}`. `folder_id` is used by the nightly check, `path` (the `drive_assets.folder_path`) by copy health.
