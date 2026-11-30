@@ -69,7 +69,8 @@ API: `backend/app/api/v1/{facebook,auto_pause}.py`; Meta calls: `backend/app/ser
   days), via the same `revenue_by_adset_day` the P&L and the daily close use, so they reconcile. RedTrack doesn't
   track these offers, so the rows were blank before. The ROAS cell is tagged **EF** instead of RT. Needs `pnl:read`
   (billable revenue); if Everflow can't be read the rows stay `--`, never $0. Commercial / RHO 4 still read RedTrack.
-  *Unit-tested only until the post-deploy check.*
+  **Verified in production** (`1846443`, this month): HELOC $289.35 spend / $30.80 revenue, matching the P&L to the
+  cent; Home Equity $79.25 spend / $0 revenue (Nada's first spend, no conversion yet).
 - 2026-11-30 Layout walk on the live app (the Phase 1 keep/remove pass). Changes: the list opens on **Active or spent**
   (actively delivering, or spent in the date range, so a just-launched $0 ad set still shows) (RHO Commercial showed 214 campaigns / 718 ad sets, nearly all paused with no spend); the
   chip removes it, an empty range offers "Show all ad sets", search still finds every ad set, and proposal jumps /
