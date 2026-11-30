@@ -74,8 +74,9 @@ API: `backend/app/api/v1/{facebook,auto_pause}.py`; Meta calls: `backend/app/ser
   selected) and the Details footnote says Everflow, not Switchboard. Escape closes the Filters popover. Kept as
   built: tabs, toolbar chips, Max CPL goal line, proposals rail, Total row, effective status. Found, not changed:
   HELOC / Home Equity rows show no ROAS or profit because rows read RedTrack only (P&L and the close use
-  Everflow). Phone width not checked (the Chrome window would not resize below laptop width). *Unit-tested only
-  until the post-deploy check below.*
+  Everflow). Phone width not checked (the Chrome window would not resize below laptop width). **Verified in production**
+  (`4c87919`): RHO Commercial last 7 days lists 8 ad sets (was 718), Profit visible at 1440px, budget total `--`
+  with nothing active, search for a paused $0 ad set finds it with the chip marked off.
 - 2026-11-19 Max CPL prices revenue per lead over the **last 7 complete days**, not 30 (Steve). Switchboard lead
   values fell mid-November after a buyer change (RHO revenue per lead $40.90 on Nov 1-10, $35.81 on Nov 11-17,
   $32.03 on Nov 18), and the 30-day window still priced Max CPL off early-month values. Niches under 40 leads in
