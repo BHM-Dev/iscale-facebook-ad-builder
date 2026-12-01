@@ -9,7 +9,7 @@ from typing import List
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
-from app.core.deps import get_current_active_user
+from app.core.deps import get_current_active_user, require_permission
 from app.database import get_db
 from app.models import LaunchPack, User, normalize_account_id
 from app.schemas.launch_packs import LaunchPackCreate, LaunchPackResponse
@@ -60,7 +60,7 @@ def list_launch_packs(
 def create_launch_pack(
     request: LaunchPackCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_permission("campaigns:write")),
     service: FacebookService = Depends(get_facebook_service),
 ):
     normalized_account_id = normalize_account_id(request.ad_account_id)
@@ -90,7 +90,7 @@ def create_launch_pack(
 def delete_launch_pack(
     pack_id: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(require_permission("campaigns:write")),
 ):
     pack = db.query(LaunchPack).filter(LaunchPack.id == pack_id).first()
     if not pack:

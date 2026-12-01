@@ -7,13 +7,14 @@ All routes require a logged-in, **active** user. Mutating routes additionally re
 
 | Area | Permission |
 |---|---|
-| Create/edit/delete auto-pause rules; `POST /facebook/push-to-meta`; CAPI sync; Meta budget/status/delete routes | `campaigns:write` |
+| Create/edit/delete auto-pause rules; `POST /facebook/push-to-meta`; CAPI sync; Meta budget/status/delete routes; **save naming presets (`PUT /naming-presets/{acct}`); create/delete launch packs (2026-12-01)** | `campaigns:write` |
 | Delete templates (bulk), prompts, ad styles | `templates:delete`; create/edit prompts & styles → `templates:write` |
 | Ad Copy Library sync/pin; Drive upload, sync-now, refresh-copy-metadata | `ads:write`; delete copy-library entries → `ads:delete` |
 | Delete saved searches / brand scrapes / blacklist entries / a vertical's catalog (Research) | `ads:delete` (boards: creator or `ads:delete`) |
 | `GET /generated-ads/test-kie` (spends kie.ai credits) | superuser |
 | `POST /research/run-scheduled-searches` | superuser |
 
+`push-to-meta` and `/upload-image` reject any `image_url` that isn't http(s) with a 400 (2026-12-01, review M5: a non-http value used to reach the SDK's local-file upload and read a file off the server's disk); the service refuses it too.
 `push-to-meta` also normalises `status`: null/blank → `PAUSED`; anything but `ACTIVE`/`PAUSED` → 400.
 **Scoped users** (limited to some ad accounts): `POST /ai-insights/query` now resolves/validates the account like the other routes.
 
@@ -35,6 +36,7 @@ Every place the server downloads a media URL goes through one hardened fetcher: 
 - **Not covered:** the DNS-rebinding window is only narrowed (best-effort peer check), not closed by IP pinning. The cloud metadata service answers from inside the app container (HTTP 401 — it wants a token), so the fetcher's block is the protection that matters; an iptables drop for that address from the Docker network would add a second layer (not done).
 
 ## Changelog
+- 2026-12-01 review M5 + Security-1: non-http(s) `image_url` -> 400; `campaigns:write` on naming-preset PUT and launch-pack create/delete. *Unit-tested only* (19 image-url tests, 18 fail on the old code; 3 permission rows). **Not changed:** account scoping still fails open for a non-superuser with no `user_ad_accounts` rows (Security-2). One active admin is in that state in production, so flipping the default would lock them out; waiting on Steve.
 - 2026-11-15 infra (review N12): the API container stops gracefully. uvicorn is exec'd under tini, gets 10s to drain requests, then running scheduler jobs get up to 25s; `stop_grace_period` is 40s. *Verified on the VPS:* the deploy sent SIGTERM and the container exited 0 in about 1s, where Docker used to SIGKILL it after 10s. On both hosts, plain http:// now 308-redirects to https; it was a 404 because of duplicated Traefik labels (*verified with curl*). Memory caps: api 2g, db 1g, web 256m (*live in docker stats*). On first load the app retries `/auth/me` for up to 40s while the API is restarting, instead of showing the login page (*not seen in a browser during a restart*).
 - 2026-11-15 per-user AI limits (review N6): `/copy-generation/{generate,regenerate-field,remix-variations}` share 60 calls / 10 min per user; `/ad-remix/{deconstruct,reconstruct,reconstruct-from-url}` share another 60 / 10 min. 429 with a plain message. *Unit-tested only.*
 - 2026-11-15 credential changes (review N3): `PUT /auth/me` needs `current_password` to change email or password; a superuser changing their OWN email/password in User Management needs it too; any credential change or deactivation deletes the user's refresh tokens (sessions end when the current 8h access token expires); new passwords need 12+ characters (existing shorter ones still log in). Startup role seeding now grants only permissions new to the system, so a permission an admin removes from a role stays removed (prod roles checked: all four already hold exactly their defined permissions). Scheduler `misfire_grace_time` 900s (was APScheduler's 1s). Backup script: in-container `pg_dump` timeout, alert falls back to a direct host-side Slack post when the API container can't send, a held lock now alerts. *Unit-tested only* for the auth changes (DB tests run in CI); backup fallback alert *verified on the VPS* with two TEST messages to Steve's DM; not seen in a browser.

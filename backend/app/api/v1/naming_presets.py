@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
-from app.core.deps import get_current_active_user
+from app.core.deps import get_current_active_user, require_permission
 from app.database import get_db
 from app.models import FacebookAdSet, FacebookCampaign, NamingPreset, User, normalize_account_id
 from app.services.naming_presets import DEFAULT_TEMPLATES, default_preset, observe_codes
@@ -86,7 +86,8 @@ def put_naming_preset(
     ad_account_id: str,
     body: NamingPresetIn,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    # The templates and tracking_tag it saves are stamped on live campaigns, so writing needs the same permission as launching.
+    current_user: User = Depends(require_permission("campaigns:write")),
 ):
     acct = _account(current_user, ad_account_id)
     row = db.query(NamingPreset).filter(NamingPreset.ad_account_id == acct).first()

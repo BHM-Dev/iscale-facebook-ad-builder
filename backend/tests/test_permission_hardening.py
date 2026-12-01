@@ -57,6 +57,10 @@ GATED = [
     ("delete", "/api/v1/ad-copy-library/some-id", "ads:delete"),
     ("post", "/api/v1/drive-assets/sync-now", "ads:write"),
     ("post", "/api/v1/drive-assets/refresh-copy-metadata", "ads:write"),
+    # 12/01 review: these rewrite what the launcher stamps on live campaigns / the shared launch shortcuts
+    ("put", "/api/v1/naming-presets/act_1", "campaigns:write"),
+    ("post", "/api/v1/launch-packs", "campaigns:write"),
+    ("delete", "/api/v1/launch-packs/some-id", "campaigns:write"),
 ]
 
 

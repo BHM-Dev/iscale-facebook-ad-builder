@@ -1403,6 +1403,15 @@ def save_ad_locally(
         print(f"Error saving ad locally: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
+def _require_http_image_url(image_url: str) -> str:
+    """An image URL must be http(s). Anything else used to reach the SDK's local-file upload and could read a file
+    off this server's disk (12/01 review M5). Returns the stripped URL; raises 400 otherwise."""
+    cleaned = str(image_url or "").strip()
+    if not cleaned.lower().startswith(("http://", "https://")):
+        raise HTTPException(status_code=400, detail="image_url must be an http(s) URL")
+    return cleaned
+
+
 @router.post("/upload-image")
 def upload_image(
     data: Dict[str, str],
@@ -1415,6 +1424,7 @@ def upload_image(
         image_url = data.get("image_url")
         if not image_url:
             raise HTTPException(status_code=400, detail="image_url is required")
+        image_url = _require_http_image_url(image_url)
         image_hash = service.upload_image(image_url, ad_account_id)
         return {"image_hash": image_hash}
     except HTTPException:
@@ -2026,7 +2036,7 @@ def push_to_meta(
     headline      = body.get("headline", "").strip()
     body_copy     = body.get("body_copy", "").strip()
     cta_label     = body.get("cta_button", "Learn More")
-    image_url     = body.get("image_url", "")
+    image_url     = str(body.get("image_url") or "").strip()
     ad_name       = body.get("ad_name") or headline[:40] or "Remix Ad"
     status        = body.get("status", "PAUSED")
     request_id    = (body.get("request_id") or "").strip()
@@ -2042,6 +2052,8 @@ def push_to_meta(
         raise HTTPException(status_code=400, detail="adset_id is required")
     if not request_id:
         raise HTTPException(status_code=400, detail="request_id is required")
+    if image_url:   # a missing one is reported with the other required fields below
+        _require_http_image_url(image_url)
     prior = db.query(MetaLaunchRequest).filter(MetaLaunchRequest.id == request_id).first()
     if prior:
         if prior.status == "completed":

@@ -1257,7 +1257,8 @@ class FacebookService:
         account = self._get_account(ad_account_id)
 
         # Check if it's a URL or local file path
-        if image_path_or_url.startswith('http://') or image_path_or_url.startswith('https://'):
+        image_path_or_url = str(image_path_or_url or '').strip()
+        if image_path_or_url.lower().startswith(('http://', 'https://')):
             # Download the image to a temp file. Public hosts only (never the internal network / metadata endpoint),
             # redirects re-validated hop by hop, 30 MB cap (Meta's own image limit).
             from app.services.safe_fetch import fetch_bytes
@@ -1294,14 +1295,8 @@ class FacebookService:
 
             return image[AdImage.Field.hash]
         else:
-            # Local file path
-            image = AdImage(parent_id=account.get_id_assured())
-            image[AdImage.Field.filename] = image_path_or_url
-            try:
-                image.remote_create()
-            except FacebookRequestError as e:
-                raise self._meta_error(e, "Facebook API (image upload)") from e
-            return image[AdImage.Field.hash]
+            # Never upload a path from this server's disk (the SDK would read it). Callers pass client-supplied URLs.
+            raise ValueError("image_url must be an http(s) URL")
 
     def upload_video(self, video_path_or_url, ad_account_id=None, wait_for_ready=True, timeout=600):
         """Upload a video to the ad library.

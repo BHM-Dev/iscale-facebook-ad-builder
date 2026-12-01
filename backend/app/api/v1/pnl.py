@@ -1331,8 +1331,13 @@ def _all_summary_from_account_rows(
     revenue = attributed_revenue + unknown_revenue
     gross_profit = revenue - spend
     sources_missing = any(row.get("spend") is None or row.get("revenue") is None for row in account_rows)
+    # A failed Everflow pull comes back as revenue $0 with data_incomplete=True (not None), and a failed
+    # unknown-revenue segment sets unknown_ok=False: neither is "sources_missing", but profit isn't known in
+    # either case, so net profit and the 5% commission must be withheld too (12/01 review).
+    profit_known = (not sources_missing and unknown_ok
+                    and not any(row.get("data_incomplete") for row in account_rows))
     costs, total_costs = _resolve_aggregate_costs(db, account_ids, start, end, spend, revenue,
-                                                  profit_known=not sources_missing)
+                                                  profit_known=profit_known)
     net_profit = gross_profit - total_costs
     data_incomplete = sources_missing or any(row.get("data_incomplete") for row in account_rows)
     if not unknown_ok:
@@ -1365,8 +1370,8 @@ def _all_summary_from_account_rows(
         "conversions": sum((int(row.get("conversions") or 0) for row in account_rows), 0),
         "other_costs": _float(total_costs),
         # A missing source counts as $0 in gross; net would compound that, so leave it blank (S7).
-        "net_profit": None if sources_missing else _float(net_profit),
-        "margin": float(net_profit / revenue) if revenue > 0 and not sources_missing else None,
+        "net_profit": _float(net_profit) if profit_known else None,
+        "margin": float(net_profit / revenue) if revenue > 0 and profit_known else None,
         "margin_type": "net",
         "roas": float(revenue / spend) if spend > 0 and revenue > 0 else None,
         "revenue_source": _aggregate_revenue_source(account_rows),
