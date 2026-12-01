@@ -54,10 +54,11 @@ API: `backend/app/api/v1/{facebook,auto_pause}.py`; Meta calls: `backend/app/ser
   (RHO v1 | ABO | Trucking- dont use, paused under a paused campaign) returned **409 `LARGE_BUDGET_CHANGE`**
   (`current_cents` 5000, `requested_cents` 50000, ratio 10) and the budget stayed $50 — nothing was written.
 - **Unit-tested only:** the $5,000 ceiling; rule validation; Meta error mapping; ads insights pagination/fallback.
-- **Not verified:** clicking Pause/Resume on an ad or ad set end to end (deferred until close to real use).
+- **Verified live 2026-12-01 (route level, from the prod API container, real Meta):** ad set Resume then Pause on a paused ad set under a paused campaign (RHO 4 | WINNERS TEST), and ad Resume then Pause on a PAUSED test ad inside it. Each step was read back from Meta and (ad set) the local DB: Meta status flipped, the ad set showed `CAMPAIGN_PAUSED` effective status while "ACTIVE" (parent paused, so nothing could deliver), the local row followed, `status: DELETED` returned 400, and everything ended PAUSED. **Meta limits writes to one per 30 s per object (error #613):** a second write inside that window returns the app's 429 "Meta is rate-limiting requests, nothing was changed", so a quick Pause-then-Resume fails once. One odd read-back in a first run was not reproduced on a spaced re-run.
+- **Not verified:** the UI click path (confirm dialogs, how a 429 shows in the toast), the Dashboard one-click Pause, and whether Sync clears a local status override.
 
 ## Open items
-- Pause/Resume live click-through (deferred until close to real use).
+- Pause/Resume UI click-through and Sync-vs-local-status check (route level verified 2026-12-01; waiting on Joel/Abel to confirm it is ready to use).
 - CBO→ABO campaign switch very likely fails on Meta — needs a throwaway-campaign test before relying on it.
 - Rule thresholds are integers (ROAS 1.5 / CTR 0.5 impossible) — needs a DB migration.
 - Dashboard budget edits show a clear message on a large change but have no second-confirm dialog yet.
