@@ -64,6 +64,17 @@ API: `backend/app/api/v1/{facebook,auto_pause}.py`; Meta calls: `backend/app/ser
 - Status overrides (local optimistic state) are not cleared by Sync.
 
 ## Changelog (newest first)
+- 2026-12-01 push-to-meta (Build New Ad, one-click push) can no longer create a second ad: a retry while the first call is
+  still running gets 409 and the live attempt's row is never deleted; an attempt that was taken over can't reach Meta's
+  create_ad; a NEW request_id with identical content is blocked by an unresolved launch (reopening the modal used to
+  bypass the guard). A blocked retry first asks Meta whether the ad exists and replays it if so; after 10 min with no ad it
+  releases the guard. Meta codes 1/2, 5xx and timeouts after the write started now return 502 ("unknown", guard kept)
+  instead of 400; clear rejections (e.g. code 100) return 400 and free the retry. Modal has a synchronous double-click
+  lock. Throttle codes (4, 17, 32, 341, 613, 80000-80014) and `is_transient` errors count as ambiguous. A reconcile-completed launch
+  writes its GeneratedAd row and frees/links the research-test claim. Two first-calls for the same ad are serialised by a
+  Postgres advisory lock. Migration adds 5 columns to meta_launch_requests. *Unit-tested only* (22 tests; 11 of the first 15
+  fail on the old handler); *not verified* against live Meta. Residual gaps: a `preparing` attempt that runs past 10 min is
+  assumed dead (no bounded SDK timeouts); `started` rows from before this change have no ad set id and can't self-reconcile.
 - 2026-11-30 HELOC (`act_375215180951288`) and Home Equity (`act_994325837966073`) rows show **Everflow revenue**:
   ROAS, Profit and the Visible total come from BHM's own Everflow (sub3 = ad set id, internal affiliates, Eastern
   days), via the same `revenue_by_adset_day` the P&L and the daily close use, so they reconcile. RedTrack doesn't

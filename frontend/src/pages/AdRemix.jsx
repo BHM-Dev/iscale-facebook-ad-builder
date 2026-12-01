@@ -139,7 +139,7 @@ const buildReferenceCopyContext = (template) => {
 export default function AdRemix() {
     const [restoredDraft] = useState(restoreAdRemixDraft);
     const { brands, customerProfiles } = useBrands();
-    const { showError, showSuccess, showInfo } = useToast();
+    const { showError, showSuccess, showInfo, showWarning } = useToast();
     const { authFetch } = useAuth();
     const navigate = useNavigate();
     // True only when this mount resumed an earlier session's work with no fresh handoff.
@@ -173,6 +173,8 @@ export default function AdRemix() {
     const [pushForm, setPushForm] = useState({ adset_id: '', page_id: '', website_url: '', lead_form_id: '', image_url: '', status: 'PAUSED', request_id: '' });
     const pageRequestRef = useRef(0);
     const [pushLoading, setPushLoading] = useState(false);
+    // Synchronous lock: state updates are async, so a fast double-click could otherwise fire two pushes.
+    const pushInFlightRef = useRef(false);
     const [pushResult, setPushResult] = useState(null);
     const [adSets, setAdSets] = useState([]);
     const [pages, setPages] = useState([]);
@@ -779,7 +781,8 @@ export default function AdRemix() {
 
     // Submit the Push to Meta form
     const handlePushToMeta = async () => {
-        if (!pushModal) return;
+        if (!pushModal || pushInFlightRef.current) return;
+        pushInFlightRef.current = true;
         setPushLoading(true);
         try {
             const res = await authFetch(`${API_URL}/facebook/push-to-meta`, {
@@ -808,7 +811,13 @@ export default function AdRemix() {
                 }),
             });
             if (!res.ok) {
-                const err = await res.json();
+                const err = await res.json().catch(() => ({}));
+                // 409 = a push for this ad is already running / unresolved; 502 = Meta didn't say whether it
+                // was created. Neither is a failure to retry blindly: keep the modal and the same request_id.
+                if (res.status === 409 || res.status === 502) {
+                    showWarning(err.detail || 'This push is unresolved. Check Ads Manager before trying again.');
+                    return;
+                }
                 throw new Error(err.detail || 'Push failed');
             }
             const result = await res.json();
@@ -816,6 +825,7 @@ export default function AdRemix() {
         } catch (e) {
             showError(`Push to Meta failed: ${e.message}`);
         } finally {
+            pushInFlightRef.current = false;
             setPushLoading(false);
         }
     };

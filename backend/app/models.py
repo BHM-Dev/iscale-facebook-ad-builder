@@ -469,6 +469,15 @@ class MetaLaunchRequest(Base):
     generated_ad_id = Column(String, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     completed_at = Column(DateTime(timezone=True), nullable=True)
+    # Duplicate-ad guard: one token per attempt (a displaced attempt can't
+    # reach Meta) and a content fingerprint so a fresh request_id can't
+    # bypass a "started" row for the same ad.
+    attempt_token = Column(String, nullable=True)
+    adset_id = Column(String, nullable=True)
+    fingerprint = Column(String, nullable=True)
+    user_id = Column(String, nullable=True)
+    # When the final ad-create write began: a 'started' row's age is measured from here, not created_at.
+    started_at = Column(DateTime(timezone=True), nullable=True)
 
 class Vertical(Base):
     __tablename__ = "verticals"

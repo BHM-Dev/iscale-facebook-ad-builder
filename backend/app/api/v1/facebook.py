@@ -1,3 +1,4 @@
+import hashlib
 import logging
 import os
 import threading
@@ -20,6 +21,9 @@ logger = logging.getLogger(__name__)
 from app.models import FacebookAd, FacebookAdSet, FacebookCampaign, User, Brand, GeneratedAd, MetaLaunchRequest, ResearchTestBacklogItem, normalize_account_id
 from app.database import get_db
 from app.core.deps import get_current_active_user, get_current_superuser, require_permission
+from datetime import datetime, timezone
+from sqlalchemy import func as sa_func, text as sa_text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 router = APIRouter()
@@ -1807,6 +1811,183 @@ def _resolve_push_campaign_id(db: Session, service, adset_id: str, fallback: Opt
     return fallback or None
 
 
+# ── push-to-meta duplicate-ad guard (12/01 review H1/H2) ─────────────────────
+# A launch row in "preparing" younger than this is treated as still running. Older ones are a dead attempt
+# and may be reclaimed. The image upload is the slow step; 10 min is far beyond a healthy push.
+_PUSH_PREPARING_TTL_SECONDS = 600
+# Unknown/temporary errors plus throttles: Meta can answer these while a write is still being applied, and a wrong
+# "definitive" here means a duplicate live ad, while a wrong "ambiguous" only costs one extra lookup.
+_AMBIGUOUS_META_CODES = {1, 2, 4, 17, 32, 341, 613} | set(range(80000, 80015))
+
+
+def _push_fingerprint(adset_id, image_url, headline, body_copy, ad_name) -> str:
+    """Identity of one ad (ignoring status): the same creative into the same ad set is a duplicate however it is retried."""
+    raw = "\x1f".join(str(x or "").strip() for x in (adset_id, image_url, headline, body_copy, ad_name))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _launch_row_age_seconds(row) -> float:
+    # A 'started' row is as old as its ad-create write, not its row (the upload before it can take minutes).
+    created = (getattr(row, "started_at", None) if row.status == "started" else None) or getattr(row, "created_at", None)
+    if created is None:
+        return 0.0  # unknown age: treat as fresh (blocks, never reclaims)
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=timezone.utc)
+    return (datetime.now(timezone.utc) - created).total_seconds()
+
+
+def _launch_row_blocks(row) -> bool:
+    if row.status == "started":
+        return True
+    return row.status == "preparing" and _launch_row_age_seconds(row) < _PUSH_PREPARING_TTL_SECONDS
+
+
+# service.get_ads() only lists ACTIVE/PAUSED. An ad under a paused ad set/campaign, or still in review, has a
+# different effective_status and would look "missing", which would let the guard release and allow a duplicate.
+# DELETED is deliberately absent: a buyer-deleted ad is gone.
+_ANY_LIVE_AD_STATUS = [
+    "ACTIVE", "PAUSED", "PENDING_REVIEW", "DISAPPROVED", "PREAPPROVED", "PENDING_BILLING_INFO",
+    "CAMPAIGN_PAUSED", "ADSET_PAUSED", "IN_PROCESS", "WITH_ISSUES", "ARCHIVED",
+]
+
+
+def _find_ad_for_creative(service, adset_id: str, creative_id: str):
+    """(listing_ok, ad_id). ad_id is the ad in this ad set that uses the creative, if any. Never raises."""
+    try:
+        ads = AdSet(adset_id, api=service.api).get_ads(
+            fields=["id", "creative"], params={"effective_status": _ANY_LIVE_AD_STATUS, "limit": 200},
+        )
+        for ad in ads:
+            creative = ad.get("creative") or {}
+            if str(creative.get("id") or "") == str(creative_id):
+                return True, ad.get("id")
+        return True, None
+    except Exception as e:
+        logging.warning("push-to-meta: couldn't list ads of ad set %s to reconcile a launch: %s", adset_id, e)
+        return False, None
+
+
+def _reconcile_blocking_launch(db: Session, service, row):
+    """Ask Meta whether a 'started' launch actually created its ad. Returns ("completed", replay_payload),
+    ("released", None) when Meta confirms (after the TTL) that no ad exists, or (None, None) when unresolved."""
+    if row.status != "started" or not row.fb_creative_id or not row.adset_id:
+        return None, None
+    listing_ok, ad_id = _find_ad_for_creative(service, row.adset_id, row.fb_creative_id)
+    if ad_id:
+        db.query(MetaLaunchRequest).filter(
+            MetaLaunchRequest.id == row.id, MetaLaunchRequest.status == "started",
+        ).update({"status": "completed", "fb_ad_id": ad_id, "completed_at": sa_func.now()}, synchronize_session=False)
+        db.commit()
+        return "completed", {
+            "success": True, "replayed": True, "reconciled": True, "ad_id": ad_id,
+            "creative_id": row.fb_creative_id, "generated_ad_id": row.generated_ad_id,
+            "attribution_linked": row.generated_ad_id is not None,
+        }
+    if listing_ok and _launch_row_age_seconds(row) >= _PUSH_PREPARING_TTL_SECONDS:
+        # Meta answered and the creative has no ad (past the window in which a slow write could still land).
+        db.query(MetaLaunchRequest).filter(
+            MetaLaunchRequest.id == row.id, MetaLaunchRequest.status == "started",
+        ).delete(synchronize_session=False)
+        db.commit()
+        return "released", None
+    return None, None
+
+
+def _meta_error_code(exc):
+    code = getattr(exc, "code", None)
+    if code is None and callable(getattr(exc, "api_error_code", None)):
+        try:
+            code = exc.api_error_code()
+        except Exception:
+            code = None
+    try:
+        return int(code)
+    except (TypeError, ValueError):
+        return None
+
+
+def _push_failure_is_definitive(exc) -> bool:
+    """After the ad-create write started: True only when Meta clearly REJECTED it, so no ad exists.
+    Codes 1/2, 5xx, timeouts, a missing id in the response, anything unrecognised: ambiguous."""
+    if not isinstance(exc, (FacebookAPIError, FacebookRequestError)):
+        return False
+    code = _meta_error_code(exc)
+    if code is None or code in _AMBIGUOUS_META_CODES:
+        return False
+    # FacebookAPIError is raised `from` the original FacebookRequestError, whose body can say is_transient.
+    origin = exc if isinstance(exc, FacebookRequestError) else getattr(exc, "__cause__", None)
+    if callable(getattr(origin, "body", None)):
+        try:
+            err = (origin.body() or {}).get("error", {})
+            if isinstance(err, dict) and err.get("is_transient"):
+                return False
+        except Exception:
+            return False
+    http = None
+    if callable(getattr(exc, "http_status", None)):
+        try:
+            http = exc.http_status()
+        except Exception:
+            http = None
+    return not (isinstance(http, int) and http >= 500)
+
+
+def _abandon_preparing_launch(db: Session, request_id: str, attempt_token: str) -> None:
+    """Remove this attempt's own 'preparing' row after a failure that happened before any ad write, so an
+    immediate retry isn't blocked. Conditional on the token: never touches a row another attempt now owns."""
+    try:
+        db.rollback()
+        db.query(MetaLaunchRequest).filter(
+            MetaLaunchRequest.id == request_id,
+            MetaLaunchRequest.attempt_token == attempt_token,
+            MetaLaunchRequest.status == "preparing",
+        ).delete(synchronize_session=False)
+        db.commit()
+    except Exception as e:
+        logging.warning("push-to-meta: couldn't clear preparing row %s: %s", request_id, e)
+        try:
+            db.rollback()
+        except Exception:
+            pass
+
+
+def _link_generated_ad(db, *, body, image_url, headline, body_copy, cta_label, adset_id, ad_id, creative_id,
+                       research_test, claim_id, campaign_id):
+    """Write + link the GeneratedAd attribution row (generated_ads.fb_ad_id -> RedTrack sub1). Never raises:
+    the ad already exists on Meta, so a bookkeeping failure must not undo or hide the push."""
+    try:
+        ga = GeneratedAd(
+            id=str(uuid.uuid4()),
+            brand_id=body.get("brand_id") or None,
+            product_id=body.get("product_id") or None,
+            profile_id=body.get("profile_id") or None,
+            image_url=image_url or None,
+            headline=headline or None,
+            body=body_copy or None,
+            cta=cta_label or None,
+            niche=body.get("niche") or None,
+            angle=body.get("angle") or None,
+            source_ad_id=body.get("source_ad_id") or None,
+            fb_ad_id=ad_id,
+            fb_adset_id=adset_id,
+            fb_campaign_id=campaign_id,
+            fb_creative_id=creative_id,
+        )
+        db.add(ga)
+        if research_test:
+            research_test.generated_ad_id = ga.id
+            research_test.launch_claim_id = None
+        db.commit()
+        return ga.id
+    except Exception as link_err:
+        db.rollback()
+        logging.warning("push-to-meta: ad %s created on Meta but GeneratedAd link failed: %s", ad_id, link_err)
+        # The rollback also undid the claim release; free it in its own statement so a real launch success
+        # can't leave the test stuck behind a failed attribution link.
+        _release_research_test_claim(db, research_test, claim_id)
+        return None
+
+
 @router.post("/push-to-meta")
 def push_to_meta(
     body: Dict[str, Any],
@@ -1869,16 +2050,80 @@ def push_to_meta(
                 "creative_id": prior.fb_creative_id, "generated_ad_id": prior.generated_ad_id,
                 "attribution_linked": prior.generated_ad_id is not None,
             }
-        if prior.status == "started":
-            raise HTTPException(status_code=409, detail="This push may already have reached Meta. Reconcile it in Ads Manager before trying a new request.")
-        # A prior request died before creating the Meta Ad. Removing it is
-        # safe: a retry may create a duplicate image/creative, never spend.
-        db.query(ResearchTestBacklogItem).filter(
-            ResearchTestBacklogItem.launch_claim_id == request_id,
-            ResearchTestBacklogItem.created_by == current_user.id,
-        ).update({ResearchTestBacklogItem.launch_claim_id: None}, synchronize_session=False)
-        db.delete(prior)
-        db.commit()
+        if prior.status == "preparing":
+            if _launch_row_age_seconds(prior) < _PUSH_PREPARING_TTL_SECONDS:
+                # Never delete a live attempt's row: a second pipeline would reach create_ad twice (12/01 H1).
+                raise HTTPException(status_code=409, detail="This push is already running. Wait for it to finish before trying again.")
+            # Dead attempt (older than the TTL). Free its stale research-test claim; the row itself is reclaimed
+            # with a conditional UPDATE below, never delete + re-insert.
+            db.query(ResearchTestBacklogItem).filter(
+                ResearchTestBacklogItem.launch_claim_id == request_id,
+                ResearchTestBacklogItem.created_by == current_user.id,
+            ).update({ResearchTestBacklogItem.launch_claim_id: None}, synchronize_session=False)
+            db.commit()
+        # "started" falls through to the reconcile step below.
+    # Highest-consequence endpoint (creates a live ad) — enforce that a scoped
+    # user can only push into an ad set within their assigned accounts.
+    _assert_adset_allowed(current_user, adset_id, db, service)
+    # Any unresolved launch of this same ad (same request_id, or a NEW request_id with identical content, which
+    # is what reopening the modal produces) blocks a second create. 'started' rows are checked against Meta first.
+    fingerprint = _push_fingerprint(adset_id, image_url, headline, body_copy, ad_name)
+    try:
+        if db.get_bind().dialect.name == "postgresql":
+            # Serialise two first-calls for the SAME ad (different request_ids, e.g. two tabs or two buyers):
+            # the lock holds until the claim row below is committed, so the second one sees it.
+            lock_key = int(hashlib.sha256(f"push:{adset_id}:{fingerprint}".encode()).hexdigest()[:15], 16)
+            db.execute(sa_text("SELECT pg_advisory_xact_lock(:k)"), {"k": lock_key})
+    except Exception as lock_err:
+        logging.warning("push-to-meta: advisory lock unavailable (%s); continuing without it", lock_err)
+    candidates = db.query(MetaLaunchRequest).filter(
+        MetaLaunchRequest.adset_id == str(adset_id),
+        MetaLaunchRequest.fingerprint == fingerprint,
+        MetaLaunchRequest.status.in_(("started", "preparing")),
+    ).all()
+    if prior and prior.id not in {c.id for c in candidates}:
+        candidates.append(prior)
+    still_blocked = []
+    for blocker in [c for c in candidates if _launch_row_blocks(c)]:
+        blocker_id = blocker.id  # read before reconcile: it may delete the row and expire this object
+        kind, replay = _reconcile_blocking_launch(db, service, blocker)
+        if kind == "completed":
+            # The first attempt never got to write the attribution row. This request carries the same
+            # attribution metadata, so write it now (revenue joins on generated_ads.fb_ad_id).
+            claimed_test = None
+            if research_test_backlog_id:
+                claimed_test = db.query(ResearchTestBacklogItem).filter(
+                    ResearchTestBacklogItem.id == research_test_backlog_id,
+                    ResearchTestBacklogItem.created_by == current_user.id,
+                    ResearchTestBacklogItem.generated_ad_id.is_(None),
+                ).first()
+            ga_id = replay["generated_ad_id"] or _link_generated_ad(
+                db, body=body, image_url=image_url, headline=headline, body_copy=body_copy, cta_label=cta_label,
+                adset_id=adset_id, ad_id=replay["ad_id"], creative_id=replay["creative_id"],
+                research_test=claimed_test, claim_id=blocker_id,
+                campaign_id=_resolve_push_campaign_id(db, service, adset_id, body.get("campaign_id")),
+            )
+            if ga_id and not replay["generated_ad_id"]:
+                db.query(MetaLaunchRequest).filter(MetaLaunchRequest.id == blocker_id).update(
+                    {"generated_ad_id": ga_id}, synchronize_session=False)
+                db.commit()
+            replay["generated_ad_id"] = ga_id
+            replay["attribution_linked"] = ga_id is not None
+            return replay
+        if kind == "released":
+            # Meta confirmed no ad exists: the dead launch's research-test claim must not outlive it.
+            db.query(ResearchTestBacklogItem).filter(
+                ResearchTestBacklogItem.launch_claim_id == blocker_id,
+                ResearchTestBacklogItem.created_by == current_user.id,
+            ).update({ResearchTestBacklogItem.launch_claim_id: None}, synchronize_session=False)
+            db.commit()
+        else:
+            still_blocked.append(blocker)
+    if still_blocked:
+        if any(b.status == "started" for b in still_blocked):
+            raise HTTPException(status_code=409, detail="This push may already have reached Meta, and Meta hasn't confirmed either way yet. Check Ads Manager, or try again in a few minutes. Nothing was created now.")
+        raise HTTPException(status_code=409, detail="This push is already running. Wait for it to finish before trying again.")
+    prior = db.query(MetaLaunchRequest).filter(MetaLaunchRequest.id == request_id).first()
     # Resolve buyer-owned research context only after the idempotency replay
     # path. A completed retry must remain replayable even if the buyer later
     # archives or removes its local test record.
@@ -1894,9 +2139,6 @@ def push_to_meta(
             raise HTTPException(status_code=409, detail="This research test is already linked to a BHM ad. Create a new test decision before launching another variation.")
         if research_test.launch_claim_id:
             raise HTTPException(status_code=409, detail="This research test already has a launch in progress or awaiting reconciliation.")
-    # Highest-consequence endpoint (creates a live ad) — enforce that a scoped
-    # user can only push into an ad set within their assigned accounts.
-    _assert_adset_allowed(current_user, adset_id, db, service)
     # The ad set is the authoritative scope for this one-click flow.  Never
     # use the server's default account just because the browser omitted it:
     # that can upload/create against a different account than the selected ad set.
@@ -1931,8 +2173,31 @@ def push_to_meta(
     # Create a durable request record before work begins. It remains safely
     # retryable while preparing; it becomes a reconciliation guard immediately
     # before the final ad-create write.
-    db.add(MetaLaunchRequest(id=request_id, status="preparing"))
-    db.commit()
+    attempt_token = uuid.uuid4().hex
+    if prior:
+        # Reclaim a dead 'preparing' row atomically (the TTL check above already passed for it).
+        token_match = (MetaLaunchRequest.attempt_token == prior.attempt_token
+                       if prior.attempt_token is not None else MetaLaunchRequest.attempt_token.is_(None))
+        reclaimed = db.query(MetaLaunchRequest).filter(
+            MetaLaunchRequest.id == request_id, MetaLaunchRequest.status == "preparing", token_match,
+        ).update({
+            "attempt_token": attempt_token, "created_at": sa_func.now(), "adset_id": str(adset_id),
+            "fingerprint": fingerprint, "user_id": str(current_user.id),
+        }, synchronize_session=False)
+        if reclaimed != 1:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="This push is already running. Wait for it to finish before trying again.")
+        db.commit()
+    else:
+        try:
+            db.add(MetaLaunchRequest(
+                id=request_id, status="preparing", attempt_token=attempt_token, adset_id=str(adset_id),
+                fingerprint=fingerprint, user_id=str(current_user.id),
+            ))
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="This push is already running. Wait for it to finish before trying again.")
 
     # Tracks whether the ad-create step may have already reached Meta. Before
     # this flips, any failure is unambiguous (nothing was spend-bearing yet)
@@ -1965,9 +2230,15 @@ def push_to_meta(
 
         # From this point forward an ad-create response can be ambiguous.
         # Persist the guard immediately before that final spend-bearing write.
-        launch = db.query(MetaLaunchRequest).filter(MetaLaunchRequest.id == request_id).first()
-        launch.status = "started"
-        launch.fb_creative_id = creative_id
+        # Conditional on this attempt's token: a displaced attempt matches zero rows and must not reach Meta.
+        advanced = db.query(MetaLaunchRequest).filter(
+            MetaLaunchRequest.id == request_id,
+            MetaLaunchRequest.attempt_token == attempt_token,
+            MetaLaunchRequest.status == "preparing",
+        ).update({"status": "started", "fb_creative_id": creative_id, "started_at": sa_func.now()}, synchronize_session=False)
+        if advanced != 1:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="This push was taken over by another attempt. Nothing was created here.")
         db.commit()
         ad_create_ambiguous = True
 
@@ -1986,40 +2257,12 @@ def push_to_meta(
         # Persist + link a GeneratedAd so this remix creative can be attributed to revenue.
         # fb_ad_id is the primary RedTrack sub1 join key. Never let a bookkeeping failure
         # undo a successful Meta push — the ad already exists on Meta at this point.
-        generated_ad_id = None
-        try:
-            ga = GeneratedAd(
-                id=str(uuid.uuid4()),
-                brand_id=body.get("brand_id") or None,
-                product_id=body.get("product_id") or None,
-                profile_id=body.get("profile_id") or None,
-                image_url=image_url or None,
-                headline=headline or None,
-                body=body_copy or None,
-                cta=cta_label or None,
-                niche=body.get("niche") or None,
-                angle=body.get("angle") or None,
-                source_ad_id=body.get("source_ad_id") or None,
-                fb_ad_id=ad_id,
-                fb_adset_id=adset_id,
-                fb_campaign_id=_resolve_push_campaign_id(db, service, adset_id, body.get("campaign_id")),
-                fb_creative_id=creative_id,
-            )
-            db.add(ga)
-            if research_test:
-                research_test.generated_ad_id = ga.id
-                research_test.launch_claim_id = None
-            db.commit()
-            generated_ad_id = ga.id
-        except Exception as link_err:
-            db.rollback()
-            logging.warning("push-to-meta: ad %s created on Meta but GeneratedAd link failed: %s", ad_id, link_err)
-            # The rollback above also undid research_test.launch_claim_id = None
-            # from the try block. The ad already exists on Meta at this point —
-            # never leave the test permanently claimed over a bookkeeping-only
-            # failure; release it in its own statement so a real launch success
-            # can't get stuck behind a failed attribution link.
-            _release_research_test_claim(db, research_test, request_id)
+        generated_ad_id = _link_generated_ad(
+            db, body=body, image_url=image_url, headline=headline, body_copy=body_copy, cta_label=cta_label,
+            adset_id=adset_id, ad_id=ad_id, creative_id=creative_id, research_test=research_test,
+            claim_id=request_id,
+            campaign_id=_resolve_push_campaign_id(db, service, adset_id, body.get("campaign_id")),
+        )
 
         launch = db.query(MetaLaunchRequest).filter(MetaLaunchRequest.id == request_id).first()
         launch.status = "completed"
@@ -2040,21 +2283,43 @@ def push_to_meta(
             "meta_url": f"https://www.facebook.com/adsmanager/manage/ads?act={account_id_clean}&selected_ad_ids={ad_id}"
         }
 
-    except (ValueError, RuntimeError, FacebookBadObjectError) as e:
-        if not ad_create_ambiguous:
-            _release_research_test_claim(db, research_test, request_id)
-        raise HTTPException(status_code=400, detail=str(e))
-    except FacebookRequestError as e:
-        # Parse Meta's structured error body for a readable message
-        try:
-            body = e.body()
-            meta_msg = body.get("error", {}).get("message") or str(e)
-        except Exception:
+    except HTTPException:
+        # Raised above (displaced attempt). Its research claim and row belong to the attempt that took over.
+        raise
+    except Exception as e:
+        if isinstance(e, FacebookRequestError):
+            try:
+                meta_body = e.body()
+                meta_msg = meta_body.get("error", {}).get("message") or str(e)
+            except Exception:
+                meta_msg = str(e)
+        else:
             meta_msg = str(e)
         if not ad_create_ambiguous:
+            # Nothing spend-bearing happened: free the claim and this attempt's row so a retry works at once.
             _release_research_test_claim(db, research_test, request_id)
-        raise HTTPException(status_code=400, detail=f"Meta API error: {meta_msg}")
-    except Exception as e:
-        if not ad_create_ambiguous:
+            _abandon_preparing_launch(db, request_id, attempt_token)
+            if isinstance(e, FacebookRequestError):
+                raise HTTPException(status_code=400, detail=f"Meta API error: {meta_msg}")
+            if isinstance(e, (ValueError, RuntimeError, FacebookBadObjectError)):
+                raise HTTPException(status_code=400, detail=str(e))
+            raise HTTPException(status_code=500, detail=f"Push to Meta failed: {str(e)}")
+        if _push_failure_is_definitive(e):
+            # Meta explicitly rejected the create (e.g. invalid parameter): no ad exists, so release the guard.
+            try:
+                db.rollback()
+                db.query(MetaLaunchRequest).filter(
+                    MetaLaunchRequest.id == request_id, MetaLaunchRequest.status == "started",
+                ).delete(synchronize_session=False)
+                db.commit()
+            except Exception:
+                db.rollback()
             _release_research_test_claim(db, research_test, request_id)
-        raise HTTPException(status_code=500, detail=f"Push to Meta failed: {str(e)}")
+            raise HTTPException(status_code=400, detail=f"Meta API error: {meta_msg}")
+        # Ambiguous: the ad may exist. Row stays 'started' (and the research claim stays) so the next attempt
+        # checks Meta before it can create anything. 502 = "unknown", not "rejected".
+        logging.warning("push-to-meta: ambiguous create_ad failure for %s: %s", request_id, e)
+        raise HTTPException(
+            status_code=502,
+            detail="Meta didn't confirm whether this ad was created. Don't retry yet: the next attempt checks Meta first, and nothing is duplicated.",
+        )
