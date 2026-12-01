@@ -478,6 +478,7 @@ class MetaLaunchRequest(Base):
     user_id = Column(String, nullable=True)
     # When the final ad-create write began: a 'started' row's age is measured from here, not created_at.
     started_at = Column(DateTime(timezone=True), nullable=True)
+    __table_args__ = (Index('ix_meta_launch_requests_adset_fingerprint', 'adset_id', 'fingerprint'),)
 
 class Vertical(Base):
     __tablename__ = "verticals"
