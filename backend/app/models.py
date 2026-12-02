@@ -337,6 +337,13 @@ class AutoPauseRule(Base):
     # which case it behaves like `notify` — stays active, same cooldown pattern applies so
     # a repeat-enabled duplicate rule can't fire every 30 minutes indefinitely.
     duplicate_repeat = Column(Boolean, nullable=True, default=False)
+    # Optional time window, in the ad account's own timezone (migration f7a8b9c0d1e2).
+    # Hours 0-23; the rule acts only when start <= hour < end (end < start wraps past
+    # midnight). window_days: comma list of weekdays, 0=Mon..6=Sun. All NULL = always,
+    # which is every pre-existing rule's behavior.
+    window_start_hour = Column(Integer, nullable=True)
+    window_end_hour = Column(Integer, nullable=True)
+    window_days = Column(String, nullable=True)
     is_active = Column(Boolean, default=True, index=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     last_checked_at = Column(DateTime(timezone=True), nullable=True)

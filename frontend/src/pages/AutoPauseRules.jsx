@@ -71,6 +71,93 @@ const currentBudgetCents = (adset) => {
 };
 
 // ── Add-rule modal ─────────────────────────────────────────────────────────────
+// ── Time window (2026-12-02) ──────────────────────────────────────────────────
+// Rules can be limited to hours and/or weekdays in the ad account's own timezone.
+// Backend: window_start_hour / window_end_hour (0-23, end exclusive, end < start
+// wraps past midnight) and window_days (0=Mon..6=Sun). All null = always runs.
+const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];
+const hourLabel = (h) => (h === 0 ? '12 AM' : h < 12 ? `${h} AM` : h === 12 ? '12 PM' : `${h - 12} PM`);
+
+function windowFormFromRule(rule = {}) {
+  const hasHours = rule.window_start_hour != null && rule.window_end_hour != null;
+  const days = Array.isArray(rule.window_days) && rule.window_days.length ? rule.window_days : ALL_DAYS;
+  return {
+    window_enabled: hasHours || days.length < 7,
+    window_all_day: !hasHours,
+    window_start_hour: hasHours ? rule.window_start_hour : 9,
+    window_end_hour: hasHours ? rule.window_end_hour : 17,
+    window_days: days,
+  };
+}
+
+function windowError(form) {
+  if (!form.window_enabled) return null;
+  if (!form.window_days.length) return 'Pick at least one day for the time window';
+  if (!form.window_all_day && Number(form.window_start_hour) === Number(form.window_end_hour)) return 'The time window start and end must be different hours';
+  if (form.window_all_day && form.window_days.length === 7) return 'Pick specific hours or days, or turn the time window off';
+  return null;
+}
+
+function windowPayload(form) {
+  if (!form.window_enabled) return { window_start_hour: null, window_end_hour: null, window_days: null };
+  return {
+    window_start_hour: form.window_all_day ? null : Number(form.window_start_hour),
+    window_end_hour: form.window_all_day ? null : Number(form.window_end_hour),
+    window_days: form.window_days.length === 7 ? null : [...form.window_days].sort((a, b) => a - b),
+  };
+}
+
+function windowSummary(rule) {
+  const parts = [];
+  if (rule.window_start_hour != null && rule.window_end_hour != null) parts.push(`${hourLabel(rule.window_start_hour)} to before ${hourLabel(rule.window_end_hour)}`);
+  if (Array.isArray(rule.window_days) && rule.window_days.length && rule.window_days.length < 7) parts.push(rule.window_days.map(d => WEEKDAYS[d]).join(', '));
+  return parts.join(' · ');
+}
+
+function TimeWindowField({ form, setForm }) {
+  const set = (patch) => setForm({ ...form, ...patch });
+  const toggleDay = (d) => set({ window_days: form.window_days.includes(d) ? form.window_days.filter(x => x !== d) : [...form.window_days, d] });
+  const overnight = !form.window_all_day && Number(form.window_end_hour) < Number(form.window_start_hour);
+  return (
+    <div>
+      <label className="flex items-center gap-2 text-sm font-medium text-gray-700">
+        <input type="checkbox" checked={form.window_enabled} onChange={e => set({ window_enabled: e.target.checked })} />
+        Run on a schedule
+      </label>
+      {form.window_enabled && (
+        <div className="mt-2 space-y-2 rounded-lg border border-gray-200 p-3">
+          <div className="flex flex-wrap items-center gap-2 text-sm text-gray-700">
+            <select className="input-base w-auto" disabled={form.window_all_day} value={form.window_start_hour} onChange={e => set({ window_start_hour: Number(e.target.value) })} aria-label="Window start hour">
+              {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{hourLabel(h)}</option>)}
+            </select>
+            <span>to</span>
+            <select className="input-base w-auto" disabled={form.window_all_day} value={form.window_end_hour} onChange={e => set({ window_end_hour: Number(e.target.value) })} aria-label="Window end hour">
+              {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{hourLabel(h)}</option>)}
+            </select>
+            <label className="flex items-center gap-1 text-xs text-gray-600">
+              <input type="checkbox" checked={form.window_all_day} onChange={e => set({ window_all_day: e.target.checked })} /> All day
+            </label>
+          </div>
+          <div className="flex flex-wrap gap-1">
+            {WEEKDAYS.map((label, d) => (
+              <button type="button" key={label} onClick={() => toggleDay(d)} aria-pressed={form.window_days.includes(d)}
+                className={`rounded-md border px-2 py-1 text-xs font-medium ${form.window_days.includes(d) ? 'border-blue-600 bg-blue-50 text-blue-700' : 'border-gray-200 text-gray-500'}`}>
+                {label}
+              </button>
+            ))}
+          </div>
+          <p className="text-xs text-gray-500">
+            In the ad account's timezone. Outside this schedule the rule does nothing, so spend is not protected then.
+            {overnight ? ' Runs overnight, past midnight.' : ''}
+            {!form.window_all_day ? ' The end hour is not included.' : ''}
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function AddRuleModal({ adsets, ads, adsetsError, adsError, onClose, onCreated, onRefresh }) {
   const { showSuccess, showError } = useToast();
   const [selectedIds, setSelectedIds] = useState(() => new Set());
@@ -88,6 +175,7 @@ function AddRuleModal({ adsets, ads, adsetsError, adsError, onClose, onCreated, 
     duplicate_append_number: false,
     duplicate_pause_original: false,
     duplicate_repeat: false,
+    ...windowFormFromRule(),
   });
   const [saving, setSaving] = useState(false);
   // 'form' | 'confirm' — budget/bid actions AND duplicate get a mandatory second
@@ -143,7 +231,7 @@ function AddRuleModal({ adsets, ads, adsetsError, adsError, onClose, onCreated, 
   const validateBeforeContinue = () => {
     if (selectedIds.size === 0) { showError(`Select at least one ${form.scope === 'ad' ? 'ad' : 'ad set'}`); return false; }
     if (form.scope === 'ad' && selectedIds.size > 1) { showError('Select one ad for an ad-scoped rule'); return false; }
-    const numberError = validateRuleNumbers(form);
+    const numberError = validateRuleNumbers(form) || windowError(form);
     if (numberError) { showError(numberError); return false; }
     if (form.action === DUPLICATE_ACTION && !form.duplicate_name_suffix?.trim()) {
       showError('Enter a name suffix for the duplicated ad set');
@@ -202,6 +290,7 @@ function AddRuleModal({ adsets, ads, adsetsError, adsError, onClose, onCreated, 
             duplicate_pause_original: form.duplicate_pause_original,
             duplicate_repeat: form.duplicate_repeat,
           } : {}),
+          ...windowPayload(form),
         }),
       });
       if (!res.ok) {
@@ -516,6 +605,8 @@ function AddRuleModal({ adsets, ads, adsetsError, adsError, onClose, onCreated, 
             <p className="text-xs text-gray-500 mt-1">Avoid false positives — wait until this much is spent first</p>
           </Field>
 
+          <TimeWindowField form={form} setForm={setForm} />
+
           {/* Clarify what "N ad sets" actually creates — this is N independent rows,
               not one saved cohort/filter. Editing "the batch" later means editing
               each rule; that's a real difference from Birch's dynamic match count
@@ -559,6 +650,7 @@ function EditRuleModal({ rule, onClose, onSaved }) {
     duplicate_append_number: rule.duplicate_append_number || false,
     duplicate_pause_original: rule.duplicate_pause_original || false,
     duplicate_repeat: rule.duplicate_repeat || false,
+    ...windowFormFromRule(rule),
   });
   const [saving, setSaving] = useState(false);
   const [step, setStep] = useState('edit');
@@ -577,12 +669,14 @@ function EditRuleModal({ rule, onClose, onSaved }) {
     return () => document.removeEventListener('keydown', onKeyDown, true);
   }, [saving, step]);
 
-  const numberError = validateRuleNumbers(form);
+  const numberError = validateRuleNumbers(form) || windowError(form);
   const changedAction = form.action !== rule.action;
   const changedPercent = PERCENT_ACTIONS.has(form.action) && Number(form.budget_adjust_pct) !== Number(rule.budget_adjust_pct || 0);
   // Any change to the trigger condition on a live rule can mass-fire on the next check (e.g. CPL > 50 -> > 5).
   const changedCondition = form.metric !== rule.metric || form.operator !== rule.operator
-    || Number(form.threshold) !== Number(rule.threshold) || Number(form.min_spend) !== Number(rule.min_spend);
+    || Number(form.threshold) !== Number(rule.threshold) || Number(form.min_spend) !== Number(rule.min_spend)
+    // Widening or removing a schedule can make a live rule act on the very next check.
+    || JSON.stringify(windowPayload(form)) !== JSON.stringify(windowPayload(windowFormFromRule(rule)));
   const requiresConfirm = changedAction || changedPercent || changedCondition || PERCENT_ACTIONS.has(form.action) || form.action === DUPLICATE_ACTION;
 
   const save = async () => {
@@ -607,6 +701,7 @@ function EditRuleModal({ rule, onClose, onSaved }) {
           duplicate_append_number: isDuplicate ? form.duplicate_append_number : null,
           duplicate_pause_original: isDuplicate ? form.duplicate_pause_original : null,
           duplicate_repeat: isDuplicate ? form.duplicate_repeat : null,
+          ...windowPayload(form),
         }),
       });
       if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(parseApiError(e, 'Failed to update rule')); }
@@ -758,6 +853,8 @@ function EditRuleModal({ rule, onClose, onSaved }) {
               onChange={e => setForm({...form, min_spend: e.target.value})}
             />
           </Field>
+
+          <TimeWindowField form={form} setForm={setForm} />
         </div>
 
         <div className="flex gap-3 mt-6">
@@ -1213,6 +1310,7 @@ export default function AutoPauseRules() {
                       {PERCENT_ACTIONS.has(rule.action) && rule.budget_adjust_pct ? ` by ${rule.budget_adjust_pct}%` : ''}
                       {' '}if {METRIC_LABELS[rule.metric]} {rule.operator === 'greater_than' ? '>' : '<'} {METRIC_UNITS[rule.metric]}{rule.threshold}
                       {' '}after ${rule.min_spend} spend
+                      {windowSummary(rule) && <span className="text-amber-700"> · Only checks {windowSummary(rule)} (ad account time); nothing enforced outside</span>}
                     </p>
 
                     {rule.trigger_reason && (

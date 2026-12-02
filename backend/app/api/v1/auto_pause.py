@@ -124,6 +124,11 @@ class RuleCreate(BaseModel):
     duplicate_append_number: bool = False
     duplicate_pause_original: bool = False
     duplicate_repeat: bool = False
+    # Optional time window in the ad account's timezone: hours 0-23 (end < start wraps
+    # past midnight), weekdays 0=Mon..6=Sun. Omitted = the rule runs at every check.
+    window_start_hour: Optional[int] = None
+    window_end_hour: Optional[int] = None
+    window_days: Optional[List[int]] = None
     ad_account_id: Optional[str] = None   # passed through to Meta API
 
 class BulkRuleCreate(BaseModel):
@@ -146,6 +151,9 @@ class BulkRuleCreate(BaseModel):
     duplicate_append_number: bool = False
     duplicate_pause_original: bool = False
     duplicate_repeat: bool = False
+    window_start_hour: Optional[int] = None
+    window_end_hour: Optional[int] = None
+    window_days: Optional[List[int]] = None
 
 class RulePatch(BaseModel):
     is_active: Optional[bool] = None
@@ -163,6 +171,68 @@ class RulePatch(BaseModel):
     scope: Optional[str] = None
     fb_ad_id: Optional[str] = None
     ad_name: Optional[str] = None
+    # Sent explicitly as null to clear the window (checked via model_fields_set).
+    window_start_hour: Optional[int] = None
+    window_end_hour: Optional[int] = None
+    window_days: Optional[List[int]] = None
+
+
+WEEKDAY_LABELS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+
+
+def _normalize_window(start: Optional[int], end: Optional[int], days: Optional[List[int]]):
+    """Validate a rule time window; returns (start, end, days_csv) as stored. All None = always."""
+    if (start is None) != (end is None):
+        raise HTTPException(400, "Set both a start and an end hour for the time window, or neither")
+    if start is not None:
+        if not (0 <= start <= 23 and 0 <= end <= 23):
+            raise HTTPException(400, "Time window hours must be between 0 and 23")
+        if start == end:
+            raise HTTPException(400, "Time window start and end can't be the same hour")
+    days_csv = None
+    if days is not None:
+        clean = sorted(set(days))
+        if not clean:
+            raise HTTPException(400, "Pick at least one day for the time window")
+        if any(d not in range(7) for d in clean):
+            raise HTTPException(400, "Time window days must be 0 (Mon) to 6 (Sun)")
+        days_csv = None if len(clean) == 7 else ",".join(str(d) for d in clean)
+    return start, end, days_csv
+
+
+def _window_days_list(rule) -> Optional[List[int]]:
+    raw = getattr(rule, "window_days", None)
+    return [int(d) for d in raw.split(",") if d.strip() != ""] if raw else None
+
+
+def _has_window(rule) -> bool:
+    return rule.window_start_hour is not None or bool(rule.window_days)
+
+
+def _in_window(rule, local_now: datetime) -> bool:
+    days = _window_days_list(rule)
+    start, end = rule.window_start_hour, rule.window_end_hour
+    if start is not None and end is not None:
+        h = local_now.hour
+        in_hours = (start <= h < end) if start < end else (h >= start or h < end)
+        if not in_hours:
+            return False
+        # An overnight window that started yesterday belongs to yesterday's weekday (e.g. Fri 22:00-02:00
+        # still runs at 01:00 Saturday).
+        anchor = local_now - timedelta(days=1) if start > end and h < end else local_now
+    else:
+        anchor = local_now
+    return days is None or anchor.weekday() in days
+
+
+def _window_label(rule) -> str:
+    parts = []
+    if rule.window_start_hour is not None:
+        parts.append(f"{rule.window_start_hour:02d}:00-{rule.window_end_hour:02d}:00")
+    days = _window_days_list(rule)
+    if days:
+        parts.append(", ".join(WEEKDAY_LABELS[d] for d in days))
+    return " ".join(parts) or "always"
 
 
 # Server-side ceiling on budget_adjust_pct — the frontend's max="100" is a UI-only
@@ -264,6 +334,9 @@ def list_rules(
             "duplicate_append_number": r.duplicate_append_number,
             "duplicate_pause_original": r.duplicate_pause_original,
             "duplicate_repeat": r.duplicate_repeat,
+            "window_start_hour": r.window_start_hour,
+            "window_end_hour": r.window_end_hour,
+            "window_days": _window_days_list(r),
             "is_active": r.is_active,
             "created_at": r.created_at,
             "last_checked_at": r.last_checked_at,
@@ -329,6 +402,7 @@ def create_rule(
     _validate_rule_numbers(body.metric, body.threshold, body.min_spend, body.action)
     if body.scope == 'ad' and not body.fb_ad_id:
         raise HTTPException(400, "fb_ad_id is required for ad-scoped rules")
+    w_start, w_end, w_days = _normalize_window(body.window_start_hour, body.window_end_hour, body.window_days)
 
     # Verify adset exists
     adset = db.query(FacebookAdSet).filter(FacebookAdSet.id == body.adset_id).first()
@@ -353,6 +427,9 @@ def create_rule(
         duplicate_append_number=body.duplicate_append_number if body.action == 'duplicate' else None,
         duplicate_pause_original=body.duplicate_pause_original if body.action == 'duplicate' else None,
         duplicate_repeat=body.duplicate_repeat if body.action == 'duplicate' else None,
+        window_start_hour=w_start,
+        window_end_hour=w_end,
+        window_days=w_days,
         is_active=True,
     )
     db.add(rule)
@@ -378,6 +455,7 @@ def create_rules_bulk(
         raise HTTPException(400, "adset_ids must contain at least one ad set")
     if body.scope == 'ad':
         raise HTTPException(400, "bulk creation is only supported for ad-set-scoped rules")
+    w_start, w_end, w_days = _normalize_window(body.window_start_hour, body.window_end_hour, body.window_days)
 
     adsets = db.query(FacebookAdSet).filter(FacebookAdSet.id.in_(body.adset_ids)).all()
     found_ids = {a.id for a in adsets}
@@ -404,6 +482,9 @@ def create_rules_bulk(
             duplicate_append_number=body.duplicate_append_number if body.action == 'duplicate' else None,
             duplicate_pause_original=body.duplicate_pause_original if body.action == 'duplicate' else None,
             duplicate_repeat=body.duplicate_repeat if body.action == 'duplicate' else None,
+            window_start_hour=w_start,
+            window_end_hour=w_end,
+            window_days=w_days,
             is_active=True,
         )
         db.add(rule)
@@ -540,6 +621,13 @@ def update_rule(
             rule.duplicate_append_number = None
             rule.duplicate_pause_original = None
             rule.duplicate_repeat = None
+    window_sent = {"window_start_hour", "window_end_hour", "window_days"} & body.model_fields_set
+    if window_sent:
+        # Unsent window fields keep their stored value; an explicit null clears that part.
+        start = body.window_start_hour if "window_start_hour" in window_sent else rule.window_start_hour
+        end = body.window_end_hour if "window_end_hour" in window_sent else rule.window_end_hour
+        days = body.window_days if "window_days" in window_sent else _window_days_list(rule)
+        rule.window_start_hour, rule.window_end_hour, rule.window_days = _normalize_window(start, end, days)
     db.commit()
     return {"message": "Rule updated"}
 
@@ -1281,11 +1369,37 @@ def _run_check(db: Session, ad_account_id: Optional[str] = None) -> dict:
     for acct in sorted(failed_accounts | failed_ads_accounts, key=lambda a: a or ''):
         errors.append({"error": f"Meta insights fetch failed for account {acct or '(default)'} — falling back to per-ad-set reads where possible; ad-scoped rules on it were skipped this cycle"})
 
+    # Time windows are in each ad account's own timezone. Only accounts with a windowed rule pay for the
+    # (cached) lookup; if it fails, those rules are skipped this cycle rather than acting at the wrong hour.
+    account_tz = {}
+    for acct in sorted({(r.adset.fb_account_id or None) for r in rules if r.adset and _has_window(r)}, key=lambda a: a or ''):
+        try:
+            from zoneinfo import ZoneInfo
+            from app.api.v1.intelligence import _get_account_timezone_cached
+            tz_name = _get_account_timezone_cached(svc._get_account(acct), acct)
+            account_tz[acct] = ZoneInfo(tz_name) if tz_name else None
+        except Exception as e:
+            logger.error("Account timezone lookup failed for %s: %s", acct or "(default)", e)
+            account_tz[acct] = None
+        if account_tz[acct] is None:
+            errors.append({"error": f"Couldn't read the timezone for account {acct or '(default)'}; its time-window rules were skipped this cycle"})
+
     for rule in rules:
         adset = rule.adset
         if not adset or not adset.fb_adset_id:
             skipped.append({"rule_id": rule.id, "reason": "no fb_adset_id"})
             continue
+
+        if _has_window(rule):
+            tz = account_tz.get(adset.fb_account_id or None)
+            if tz is None:
+                skipped.append({"rule_id": rule.id, "adset": adset.name, "reason": "account timezone unavailable"})
+                continue
+            if not _in_window(rule, now.astimezone(tz)):
+                rule.last_checked_at = now
+                skipped.append({"rule_id": rule.id, "adset": adset.name, "reason": f"outside its time window ({_window_label(rule)})"})
+                db.commit()
+                continue
 
         rule_scope = rule.scope or 'adset'
 

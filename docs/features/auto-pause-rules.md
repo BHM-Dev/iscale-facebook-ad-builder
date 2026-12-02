@@ -35,6 +35,7 @@ Code: `frontend/src/pages/AutoPauseRules.jsx`, `backend/app/api/v1/auto_pause.py
 - **CPL source (proposal, awaiting Steve + Joel/Abel sign-off):** rules use Meta's first lead-type `cost_per_action_type`. The fallback (no lead CPA entry) still divides spend by the *summed* lead types, which is about half the real CPL, so it under-fires. The fix is to prefer `cost_per_action_type['lead']`, otherwise use spend ÷ `count_leads`. Sizing and details: [lead-counting.md](lead-counting.md).
 
 ## Changelog
+- 2026-12-02 time windows: optional hours (0-23, end exclusive, wraps past midnight) and weekdays per rule, in the ad account's own timezone (cached `timezone_name` lookup, only for accounts with a windowed rule). Outside the window the rule is skipped with reason "outside its time window"; if the timezone can't be read, windowed rules are skipped and the check reports an error rather than acting at the wrong hour. Migration `f7a8b9c0d1e2` (3 nullable columns; null = always, so existing rules are unchanged). *Unit-tested only* (`test_auto_pause_time_window.py`, 15 cases); not yet exercised by a real scheduled check.
 - 2026-11-06 lead-count fix elsewhere in the app leaves rule CPL unchanged by design: displayed `leads` are now counted once, and the CPL fallback is held on the legacy sum. See [lead-counting.md](lead-counting.md).
 - 2026-10-07 UI hardening round 2 (Codex `70b58a1` + Esc/focus/warning fixes).
 - 2026-10-07 UI hardening round 1 (Codex `00109f4` + Claude integer/payload and edit-confirm fixes).
