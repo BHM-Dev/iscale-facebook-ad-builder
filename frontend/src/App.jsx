@@ -45,6 +45,7 @@ const Pnl = lazyPage(() => import('./pages/Pnl'));
 const Settings = lazyPage(() => import('./pages/Settings'));
 const UserManagement = lazyPage(() => import('./pages/UserManagement'));
 const Feedback = lazyPage(() => import('./pages/Feedback'));
+const WhatsNew = lazyPage(() => import('./pages/WhatsNew'));
 
 function DefaultLanding() {
   const { user, hasRole } = useAuth();
@@ -98,6 +99,7 @@ function App() {
                   <Route path="profiles" element={<CustomerProfiles />} />
                   <Route path="ad-remix" element={<AdRemix />} />
                   <Route path="settings" element={<Settings />} />
+                  <Route path="whats-new" element={<WhatsNew />} />
                   <Route
                     path="feedback"
                     element={

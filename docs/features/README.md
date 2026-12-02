@@ -18,6 +18,8 @@ Claude) can see what exists and why before changing it. Update the file in the s
 | Ad Launcher (Campaign → Ad Set → Drive picker → Review → Launch) | [ad-launcher.md](ad-launcher.md) | Live status gate shipped; browser-verified 2026-10-06 |
 
 ## How to add / update an entry
+- **Buyer-visible change?** Add a plain-language entry to `frontend/src/lib/releaseNotes.js` in the same commit
+  (shown once at login, on `/whats-new`, and with `hint: true` as a one-time note on that page for 21 days).
 - Newest change first in the **Changelog**, with the commit hash.
 - Mark each claim **Verified in production** (and how/when) or **Unit-tested only** or **Not verified**.
   "Code Claude/Codex said it built it" is not "it's working".

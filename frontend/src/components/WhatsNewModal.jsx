@@ -1,9 +1,13 @@
 import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Sparkles, X } from 'lucide-react';
 import { LATEST_RELEASE_ID, notesToShow } from '../lib/releaseNotes';
 import { safeLocalStorageGet, safeLocalStorageSet } from '../lib/safeLocalStorage';
 
 const storageKey = userId => `whatsNewSeen_${userId}`;
+
+// At most MAX_SHOWN (newest) in the popup; the rest are one click away on /whats-new.
+const MAX_SHOWN = 3;
 
 // Shows release notes the signed-in user hasn't seen yet, once. Nothing new = no popup.
 // "Seen" is per user, per browser (no server state on the login path).
@@ -44,7 +48,7 @@ export default function WhatsNewModal({ user }) {
                     <button type="button" onClick={close} aria-label="Close what's new" className="text-gray-400 hover:text-gray-600"><X size={18} /></button>
                 </div>
                 <ul className="divide-y divide-gray-100 px-5">
-                    {notes.map(note => (
+                    {notes.slice(0, MAX_SHOWN).map(note => (
                         <li key={note.id} className="py-3.5">
                             <div className="flex items-baseline justify-between gap-3">
                                 <h3 className="text-sm font-semibold text-gray-900">{note.title}</h3>
@@ -54,7 +58,10 @@ export default function WhatsNewModal({ user }) {
                         </li>
                     ))}
                 </ul>
-                <div className="border-t border-gray-100 px-5 py-3 text-right">
+                <div className="flex items-center justify-between gap-3 border-t border-gray-100 px-5 py-3">
+                    <Link to="/whats-new" onClick={close} className="text-sm text-blue-700 hover:underline">
+                        {notes.length > MAX_SHOWN ? `${notes.length - MAX_SHOWN} more on What's new` : 'All changes'}
+                    </Link>
                     <button type="button" onClick={close} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700">Got it</button>
                 </div>
             </div>

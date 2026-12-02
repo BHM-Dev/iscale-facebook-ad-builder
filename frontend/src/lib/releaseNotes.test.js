@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LATEST_RELEASE_ID, RELEASE_NOTES, notesToShow } from './releaseNotes';
+import { LATEST_RELEASE_ID, RELEASE_NOTES, hintForPath, notesToShow } from './releaseNotes';
 
 describe('release notes', () => {
     it('ids are unique and the latest is the max', () => {
@@ -16,5 +16,23 @@ describe('release notes', () => {
     it('first visit shows only the last two weeks', () => {
         const ids = notesToShow(null, new Date('2026-11-20T12:00:00Z')).map(n => n.id);
         expect(ids).toEqual(RELEASE_NOTES.filter(n => n.date >= '2026-11-06').map(n => n.id));
+    });
+});
+
+describe('page hints', () => {
+    const local = iso => new Date(`${iso}T15:00:00`);
+    it('every note with a hint names a page', () => {
+        RELEASE_NOTES.filter(n => n.hint).forEach(n => expect(n.path).toMatch(/^\//));
+    });
+    it('shows the newest hint for the page inside the window', () => {
+        expect(hintForPath('/auto-pause-rules', [], local('2026-12-02'))?.id).toBe(18);
+        expect(hintForPath('/campaign-performance', [], local('2026-12-10'))?.id).toBe(14);
+    });
+    it('respects dismissals, the 21-day window and other pages', () => {
+        expect(hintForPath('/auto-pause-rules', [18], local('2026-12-02'))).toBeNull();
+        expect(hintForPath('/auto-pause-rules', [], local('2026-12-23'))?.id).toBe(18);
+        expect(hintForPath('/auto-pause-rules', [], local('2026-12-24'))).toBeNull();
+        expect(hintForPath('/auto-pause-rules', [], local('2026-12-01'))).toBeNull();
+        expect(hintForPath('/pnl', [], local('2026-12-02'))).toBeNull();
     });
 });
