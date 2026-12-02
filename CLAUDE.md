@@ -672,17 +672,17 @@ Confirmed by Steve as noticeably faster after the fix.
 - [ ] OpenAI API swap (waiting on Golden to add keys): `gpt-5.1` for `/generate`, `gpt-4.1-mini` for `/remix-variations`
 - [x] **AdRemix.jsx h1/subhead copy mismatch** — shipped in `832ef1f`. Subhead now reads "Start from a winning ad and rebuild it with your brand voice."
 - [x] **README.md / BUILD_SUMMARY.md doc drift** — fixed user-facing "Deconstruct" / "remix engine" wording (README.md:69, BUILD_SUMMARY.md:29).
-- [ ] ImageAds "Quick Generate" mode — skip wizard, go straight to niche+copy+generate for media buyers with existing copy
+- [x] ImageAds "Quick Generate" mode — shipped (`mode === 'quick'` in `ImageAds.jsx`, review-and-approve step `656940b`). Confirmed in code 2026-12-02.
 - [x] Template-first Quick Generate — shipped. "Quick Generate" (`Zap` icon) on Campaign Performance ad rows and Dashboard Top Performers, both resolving a real winning `ad_id` and landing in BatchGenerate fully pre-filled + auto-generating. CLAUDE.md was stale; code confirmed live 2026-07-31.
-- [ ] Slack Campaign Intelligence Bot — spec at `SLACK_INTELLIGENCE_SPEC.md`
-- [ ] Auto-pause scaling rules (increase budget when CPL drops below threshold)
+- [ ] ~~Slack Campaign Intelligence Bot~~ — SHELVED 2026-11-20: Joel declines bot alerts (has his own system). Spec stays at `SLACK_INTELLIGENCE_SPEC.md`; don't build without Steve.
+- [x] Auto-pause scaling rules — shipped (`increase_budget` / `decrease_budget` rule actions in `auto_pause.py`). Confirmed in code 2026-12-02.
 - [x] **Ad-level pausing** — shipped and live-verified 2026-09-19. `60b728f`/`9601f59`/`01be50c` built it; live Chrome test (rule creation, scope-aware ad/ad-set result messaging, check run — the run correctly skipped the Meta write because the parent ad set was already paused, then the temp rule was deleted and confirmed removed) surfaced a real five-field payload-validation bug in `AutoPauseRules.jsx`, fixed and shipped in `7ad618f`, deployed clean (green Action, API 200). Ad-level pausing is now fully closed — code, review, and live verification all done.
 - [x] **Meta Creative Enhancement controls (`degrees_of_freedom_spec`)** — shipped and live-verified 2026-09-19. `1f13025`/`78eee6f`/`4c50204` built the opt-in `creative_enhancements` dict + allow-list gating `AdCreativeFeaturesSpec`; live verification found `standard_enhancements` is a deprecated/rejected Meta enum value — removed from the backend allow-list and the `CreativeEnhancementsPanel.jsx` options list in `cf6af2a` (also fixed `enabledCount` to only count currently-renderable options, so a stale/removed key can't inflate the badge). Retroactive code-auditor review: no blocking/high findings — silent-drop of any lingering `standard_enhancements: true` payload is safe and consistent with existing unknown-key handling. An individual enhancement was confirmed live creating a paused test ad in Meta with the correct `enroll_status`.
 - [x] **Creative Enhancements coverage for `BulkMatchImport.jsx`/`BatchPushModal.jsx`/`PushToMetaModal.jsx`** — shipped and live-verified 2026-09-19 as part of the same pass above (`308b088`, `a33342a`, plus the `cf6af2a` deprecated-flag fix which applies to all three modes via the shared `CreativeEnhancementsPanel.jsx`). No further live-verification gap open.
-- [ ] Rule audit log (persistent trigger history with metric values)
+- [x] Rule audit log — shipped (`AutoPauseRuleLog`: action, metric, metric_value, threshold, spend, result, detail). Confirmed in code 2026-12-02.
 - [ ] Time-window restrictions on auto-pause rules
 - [x] CI `alembic-round-trip` — not failing: green on every Test Suite run since at least 2026-11-15 (checked 2026-11-30, 40 runs). The Nov 19–20 red runs were `backend-tests` (Max CPL warm tests, fixed in `acf23fb`).
-- [ ] Weekly UX audit cron posting to `#media-buys`
+- [ ] ~~Weekly UX audit cron posting to `#media-buys`~~ — blocked by the `#media-buys` communication hard stop above. Don't build unless Steve lifts it.
 
 ---
 

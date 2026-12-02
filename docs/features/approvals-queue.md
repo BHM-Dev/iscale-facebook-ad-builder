@@ -79,6 +79,22 @@ Thresholds come from a replay of RHO's real 30 days (see the brief §1), and liv
 
 ## Changelog
 - 2026-11-02: Phase 1 backend (models, migration `ad5e6f708192`, evaluator, endpoints, shadow report).
+- 2026-11-10: Budget raises shown to buyers (`PROPOSALS_PUBLIC_ACTIONS=budget_increase`); pauses stay shadow-only; first-spend variant of `no_revenue_spend` dropped (`f0ccc18`).
+- 2026-12-02: Production review, no code change (see "Production results" below). Decision: no further build; pauses stay hidden.
+
+## Production results (2026-11-10 to 2026-12-02, verified in production DB)
+RHO only; RHO 4 produced no proposals. "Next 3 days" is the ad set's own profit when left alone (`outcome_3d`).
+
+| Trigger | Proposals | Next 3 days | Profitable |
+|---|---|---|---|
+| `scale_winner` (shown to buyers) | 78 | +$8,361 on $17,033 spend (1.49x) | 44 of 78 |
+| `loss_3d` (shadow) | 20 | +$299 on $3,669 | 11 of 20 |
+| `no_revenue_spend` (shadow) | 8 | −$130 on $358 | 1 of 7 measured (1 still inside its 3 days) |
+
+- **Zero Approve or Dismiss clicks, ever.** Joel viewed 40 raise proposals (Nov 16–19), Abel 4. All 106 proposals expired.
+- **Volume collapsed after Nov 23** (2 proposals since), most likely the Progressive budget cap depressing Commercial revenue.
+- **`loss_3d` reversed from the shadow week** (0 of 5 recovered then, 11 of 20 now). Pausing them would have forgone ~$300 net, so pauses must stay hidden from buyers.
+- The raise signal is good; buyers don't act on it in-app. Next step, if any, is asking Joel whether he raised those ad sets anyway, not more panel work.
 
 ## Panel (2026-11-02)
 - `ProposalsPanel.jsx` sits on Campaign Performance, above Creative Compass. The open count shows as a badge on the Facebook nav item. Both are hidden for anyone outside `PROPOSALS_SHADOW_VIEWERS` during the shadow week.
