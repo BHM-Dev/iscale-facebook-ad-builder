@@ -84,7 +84,8 @@ function windowFormFromRule(rule = {}) {
   const days = Array.isArray(rule.window_days) && rule.window_days.length ? rule.window_days : ALL_DAYS;
   return {
     window_enabled: hasHours || days.length < 7,
-    window_all_day: !hasHours,
+    // Days-only schedules load as All day; a rule with no schedule starts at 9 AM-5 PM when switched on.
+    window_all_day: !hasHours && days.length < 7,
     window_start_hour: hasHours ? rule.window_start_hour : 9,
     window_end_hour: hasHours ? rule.window_end_hour : 17,
     window_days: days,
