@@ -289,3 +289,23 @@ def test_sub2_ad_set_on_another_account_is_not_rewritten():
     db.commit()
     rows = [{"sub2": "120256351759130747", "sub3": NADA_CAMPAIGN}]
     assert pnl._adset_from_sub2(db, rows, {SPLITERO})[0]["sub3"] == NADA_CAMPAIGN
+
+
+THS = "act_287925406489877"
+
+
+def test_trusted_home_service_is_mapped_to_its_three_offers_and_affiliate_960(monkeypatch):
+    """2026-12-08: THS offers 4426/4599/4478 convert under affiliate 960 in the BHM network realm."""
+    monkeypatch.delenv("BHM_EVERFLOW_ACCOUNT_OFFERS", raising=False)
+    monkeypatch.delenv("BHM_EVERFLOW_INTERNAL_AFFILIATE_IDS", raising=False)
+    monkeypatch.setattr(pnl, "_everflow_account_ids", lambda: set())
+    assert pnl._revenue_provider_for_account(THS) == "bhm_everflow"
+    assert pnl._bhm_everflow_offer_map()[THS] == {"4426", "4599", "4478"}
+    seen = []
+    monkeypatch.setattr(BhmEverflowService, "get_internal_conversions", lambda self, s, e, offers, aff: seen.append((set(offers), set(aff))) or [])
+    monkeypatch.setattr(pnl, "_recover_macro_adsets", lambda db, rows: rows)
+    pnl._bhm_everflow_rows(None, {"4426", "4599", "4478"}, date(2026, 12, 1), date(2026, 12, 8))
+    pnl._bhm_everflow_rows(None, {"4626"}, date(2026, 12, 1), date(2026, 12, 8))
+    assert seen[0][1] == {"232", "125", "960"}      # THS offers: 960 is ours
+    assert seen[1][1] == {"232", "125"}             # Home Equity offer: 960 is NOT
+    assert pnl._bhm_macro_credit_enabled()   # no offer shared between accounts

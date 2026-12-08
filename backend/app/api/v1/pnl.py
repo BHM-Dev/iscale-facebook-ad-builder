@@ -196,8 +196,15 @@ BHM_EVERFLOW_AFFILIATES_ENV = "BHM_EVERFLOW_INTERNAL_AFFILIATE_IDS"
 DEFAULT_BHM_EVERFLOW_ACCOUNT_OFFERS = {
     "act_994325837966073": ["4626", "4641", "4670"],   # Home Equity Investment: Splitero 4626, Nada 4641, Point 4670 (Steve 2026-11-29)
     "act_375215180951288": ["4566", "4642"],   # Loan Depot - HELOC (4642 = media-buy-only offer)
+    # Trusted Home Service (Steve, 2026-12-08): 4426 "Trusted Home Service - O&O", 4599 "Leafguard - Lead Form",
+    # 4478 "API Offer - Modernize Lead Form THS". Their traffic arrives as affiliate 960 (see below).
+    "act_287925406489877": ["4426", "4599", "4478"],
 }
 DEFAULT_BHM_EVERFLOW_AFFILIATES = "232,125"
+# 960 = "Bright Horizons - Trusted Home Service (ADMIN USE)", the affiliate the THS RedTrack link converts under
+# (BHM network API 2026-12-08: the only Leafguard conversion was 960). Internal ONLY on the THS offers, never on
+# Home Equity / LoanDepot offers, so it is not part of the global set above.
+BHM_EXTRA_AFFILIATES_BY_OFFER = {"4426": {"960"}, "4599": {"960"}, "4478": {"960"}}
 
 # All-accounts view, "By campaign" (Steve, 2026-11-11): the advertiser campaigns we run and the Meta accounts that
 # run each. An account's revenue already comes only from its own mapped offers, so grouping accounts groups revenue.
@@ -245,7 +252,11 @@ def _bhm_everflow_affiliates() -> set[str]:
 
 def _bhm_everflow_rows(db: Session, offer_ids: set[str], start: date, end: date) -> list[dict]:
     """Internal-affiliate conversions on these offers, with unexpanded {{adset.id}} recovered where possible."""
-    rows = BhmEverflowService().get_internal_conversions(start, end, offer_ids, _bhm_everflow_affiliates())
+    affiliates = _bhm_everflow_affiliates()
+    extras = [BHM_EXTRA_AFFILIATES_BY_OFFER.get(str(o)) for o in offer_ids]
+    if extras and all(extras):   # only when every offer in this pull is a THS offer
+        affiliates = affiliates | set.intersection(*extras)
+    rows = BhmEverflowService().get_internal_conversions(start, end, offer_ids, affiliates)
     owners = {acct for acct, offers in _bhm_everflow_offer_map().items() if offers & set(map(str, offer_ids))}
     return _adset_from_sub2(db, _recover_macro_adsets(db, rows), owners)
 
