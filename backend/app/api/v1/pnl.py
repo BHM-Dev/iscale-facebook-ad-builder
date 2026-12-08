@@ -51,6 +51,9 @@ PNL_INTERNAL_OFFERS_ENV = "PNL_ALL_INTERNAL_OFFERS"
 DEFAULT_INTERNAL_OFFERS = ("get business coverage", "fast business quote")
 # A Meta URL-parameter macro that reached Everflow unexpanded, e.g. {{adset.id}}.
 UNEXPANDED_META_MACRO_RE = re.compile(r"\{\{\s*adset\.id\s*\}\}", re.IGNORECASE)
+# BHM Everflow only: an unexpanded {{adset.id}} / {{campaign.id}} on a click from our own internal affiliates is still
+# our Meta click (Steve, 2026-12-08), so it is credited to the account that owns the offer. Nada puts {{campaign.id}} in sub3.
+UNEXPANDED_BHM_MACRO_RE = re.compile(r"\{\{\s*(?:adset|campaign)\.id\s*\}\}", re.IGNORECASE)
 AUDIT_SUB_FIELDS = tuple(f"sub{number}" for number in range(1, 9))
 AUDIT_CACHE_TTL_SECONDS = 300
 AUDIT_CACHE_MAX_ENTRIES = 24
@@ -244,6 +247,49 @@ def _bhm_everflow_rows(db: Session, offer_ids: set[str], start: date, end: date)
     """Internal-affiliate conversions on these offers, with unexpanded {{adset.id}} recovered where possible."""
     rows = BhmEverflowService().get_internal_conversions(start, end, offer_ids, _bhm_everflow_affiliates())
     return _recover_macro_adsets(db, rows)
+
+
+def _bhm_macro_credit_enabled() -> bool:
+    """Credit unexpanded-macro rows to the owning account only while every BHM offer belongs to exactly one account;
+    if an offer were shared, two account rows would claim the same row, so fall back to the all-accounts extras."""
+    seen: set[str] = set()
+    for offers in _bhm_everflow_offer_map().values():
+        if seen & offers:
+            return False
+        seen |= offers
+    return True
+
+
+def _bhm_macro_credit(rows: list[dict]) -> tuple[Decimal, int, dict]:
+    """(revenue, events, event_breakdown) of rows whose sub3 is still a literal {{adset.id}} / {{campaign.id}}."""
+    revenue, events, breakdown = Decimal("0"), 0, {}
+    for row in rows:
+        if not UNEXPANDED_BHM_MACRO_RE.fullmatch(str(row.get("sub3") or "").strip()):
+            continue
+        amount = _money(row.get("revenue"))
+        name = str(row.get("event") or "unknown").strip() or "unknown"
+        slot = breakdown.setdefault(name, {"events": 0, "revenue": Decimal("0")})
+        slot["events"] += 1
+        slot["revenue"] += amount
+        revenue += amount
+        events += 1
+    return revenue, events, breakdown
+
+
+def _with_macro_credit(result: tuple, rows: list[dict]) -> tuple:
+    """Add the account's literal-macro rows to a (revenue, events, unmapped, source, incomplete, unattributed, breakdown)."""
+    if not _bhm_macro_credit_enabled():
+        return result
+    macro_revenue, macro_events, macro_breakdown = _bhm_macro_credit(rows)
+    if not macro_events:
+        return result
+    revenue, events, unmapped, source, incomplete, unattributed, breakdown = result
+    merged = {name: {"events": b["events"], "revenue": b["revenue"]} for name, b in (breakdown or {}).items()}
+    for name, b in macro_breakdown.items():
+        slot = merged.setdefault(name, {"events": 0, "revenue": Decimal("0")})
+        slot["events"] += b["events"]
+        slot["revenue"] += b["revenue"]
+    return revenue + macro_revenue, events + macro_events, unmapped, source, incomplete, unattributed, merged
 
 
 def _with_source(result: tuple, source: str) -> tuple:
@@ -854,7 +900,7 @@ def _revenue_for_account(
         try:
             rows = _bhm_everflow_rows(db, _bhm_everflow_offer_map()[normalize_account_id(account_id)], start, end)
             report = EverflowService()._aggregate_rows(rows)
-            return _with_source(_everflow_revenue_from_report(db, account_id, report, credit_campaign_ids=True), "bhm_everflow_live")
+            return _with_macro_credit(_with_source(_everflow_revenue_from_report(db, account_id, report, credit_campaign_ids=True), "bhm_everflow_live"), rows)
         except Exception as exc:  # noqa: BLE001
             logger.warning("BHM Everflow revenue failed for %s: %s", account_id, exc)
             return Decimal("0"), 0, 0, "bhm_everflow_unavailable", True, Decimal("0"), {}
@@ -877,7 +923,7 @@ def _bhm_everflow_monthly_revenue_cache(
     out = {}
     for month_start, month_rows in by_month.items():
         report = EverflowService()._aggregate_rows(month_rows)
-        out[month_start] = _with_source(_everflow_revenue_from_report(db, account_id, report, credit_campaign_ids=True), "bhm_everflow_live")
+        out[month_start] = _with_macro_credit(_with_source(_everflow_revenue_from_report(db, account_id, report, credit_campaign_ids=True), "bhm_everflow_live"), month_rows)
     return out
 
 
@@ -1595,8 +1641,11 @@ def _bhm_everflow_unplaced_revenue(
         return Decimal("0"), False
     total = Decimal("0")
     per_campaign: dict[str, Decimal] = {}
+    macro_credited = _bhm_macro_credit_enabled()
     for r in rows:
         sub3 = str(r.get("sub3") or "").strip()
+        if macro_credited and UNEXPANDED_BHM_MACRO_RE.fullmatch(sub3):
+            continue                 # a literal macro on our own offer: credited to the owning account row
         if sub3 in known_adsets or r["_pnl_offer"] in credited_campaigns.get(sub3, ()):
             continue                 # already in that account's own row (or an out-of-scope account's)
         if META_ID_RE.fullmatch(sub3) and sub3 not in scoped_campaigns:

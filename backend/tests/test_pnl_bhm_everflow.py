@@ -154,12 +154,12 @@ def test_unplaced_revenue_skips_meta_ids_outside_scope(monkeypatch):
     monkeypatch.setattr(pnl, "_everflow_account_ids", lambda: set())
     monkeypatch.setattr(BhmEverflowService, "get_internal_conversions", lambda self, s, e, offers, aff: [
         _row("1", 232, "9.00", sub3="120000000000009999"),   # someone else's Meta ad set -> not added
-        _row("2", 232, "4.00", sub3="{{adset.id}}"),          # ours, unrecoverable -> added
+        _row("2", 232, "4.00", sub3="{{adset.id}}"),          # ours, unrecoverable -> credited to the account row, not here
     ] if "4566" in offers else [
         _row("3", 232, "2.50", sub3=""),                      # media-buy offer 4642, blank sub3 -> added
     ] if "4642" in offers else [])
     monkeypatch.setattr(pnl, "_recover_macro_adsets", lambda db, rows: rows)
-    assert pnl._bhm_everflow_unplaced_revenue(_db(), [LOANDEPOT], date(2026, 11, 1), date(2026, 11, 30)) == (Decimal("6.50"), True)
+    assert pnl._bhm_everflow_unplaced_revenue(_db(), [LOANDEPOT], date(2026, 11, 1), date(2026, 11, 30)) == (Decimal("2.50"), True)
 
 
 def test_bad_offer_map_env_disables_quietly(monkeypatch):
@@ -212,7 +212,8 @@ def test_campaign_id_revenue_is_credited_to_its_bhm_account_row(monkeypatch):
     monkeypatch.setattr(BhmEverflowService, "get_internal_conversions", _nada_rows)
     start, end = date(2026, 12, 1), date(2026, 12, 8)
     revenue, events, _, source, incomplete, _, _ = pnl._revenue_for_account(_db_with_nada_campaign(), SPLITERO, start, end)
-    assert (revenue, events, source, incomplete) == (Decimal("40.00"), 2, "bhm_everflow_live", False)
+    # $40 on its campaign id + $20 on the literal {{campaign.id}} (still our Meta click, Steve 2026-12-08)
+    assert (revenue, events, source, incomplete) == (Decimal("60.00"), 3, "bhm_everflow_live", False)
     # Loan Depot owns neither the campaign nor the offer: nothing is credited to it from this report.
     assert pnl._revenue_for_account(_db_with_nada_campaign(), LOANDEPOT, start, end)[0] == Decimal("0")
 
@@ -226,9 +227,9 @@ def test_credited_campaign_revenue_is_not_counted_again_in_the_all_accounts_extr
     db = _db_with_nada_campaign()
     by_campaign: dict = {}
     unplaced, ok = pnl._bhm_everflow_unplaced_revenue(db, [SPLITERO], start, end, by_campaign=by_campaign)
-    # only the literal {{campaign.id}} $20 is left: the $40 is on the account row, the $9 is another account's
-    assert (unplaced, ok) == (Decimal("20.00"), True)
-    assert by_campaign == {pnl._campaign_key_for_account(SPLITERO): Decimal("20.00")}
+    # the $40 (campaign id) and $20 (literal macro) are on the account row; the $9 is another account's: nothing left
+    assert (unplaced, ok) == (Decimal("0.00"), True)
+    assert by_campaign == {}
     account_revenue = pnl._revenue_for_account(db, SPLITERO, start, end)[0]
     assert account_revenue + unplaced == Decimal("60.00")      # the old all-accounts total ($40 + $20), unchanged
 
@@ -252,3 +253,16 @@ def test_campaign_id_on_another_accounts_offer_is_not_lost(monkeypatch):
     ] if "4566" in offers else [])           # Loan Depot's offer carries a Splitero-account campaign id
     unplaced, ok = pnl._bhm_everflow_unplaced_revenue(_db_with_nada_campaign(), [SPLITERO, LOANDEPOT], date(2026, 12, 1), date(2026, 12, 8))
     assert (unplaced, ok) == (Decimal("11.00"), True)
+
+
+def test_literal_macro_credit_is_off_when_an_offer_is_shared_by_two_accounts(monkeypatch):
+    """If two accounts claimed one offer both rows would take the same macro conversion; fall back to the extras."""
+    monkeypatch.setenv(pnl.BHM_EVERFLOW_ACCOUNT_OFFERS_ENV, '{"act_994325837966073": ["4641"], "act_375215180951288": ["4641"]}')
+    assert pnl._bhm_macro_credit_enabled() is False
+    rows = [_row("1", 232, "20.00", sub3="{{campaign.id}}")]
+    base = (Decimal("0"), 0, 0, "bhm_everflow_live", False, Decimal("0"), {})
+    assert pnl._with_macro_credit(base, rows) == base
+    monkeypatch.delenv(pnl.BHM_EVERFLOW_ACCOUNT_OFFERS_ENV)
+    assert pnl._bhm_macro_credit_enabled() is True
+    revenue, events, _, _, _, _, breakdown = pnl._with_macro_credit(base, rows)
+    assert (revenue, events, breakdown["Lead Accept"]["revenue"]) == (Decimal("20.00"), 1, Decimal("20.00"))
