@@ -180,3 +180,75 @@ def test_home_equity_account_reads_splitero_nada_and_point(monkeypatch):
     """2026-11-29: Nada (4641) and Point (4670) run in the Home Equity Investment account alongside Splitero (4626)."""
     monkeypatch.delenv(pnl.BHM_EVERFLOW_ACCOUNT_OFFERS_ENV, raising=False)
     assert pnl._bhm_everflow_offer_map()["act_994325837966073"] == {"4626", "4641", "4670"}
+
+
+NADA_CAMPAIGN = "120256350383290747"
+
+
+def _db_with_nada_campaign():
+    db = _db()
+    db.add(FacebookCampaign(id="nc", name="HEA | NADA | ABO", objective="OUTCOME_LEADS", budget_type="ABO", fb_campaign_id=NADA_CAMPAIGN, fb_account_id=SPLITERO))
+    db.add(FacebookCampaign(id="oc", name="someone else", objective="OUTCOME_LEADS", budget_type="ABO", fb_campaign_id="120000000000009999", fb_account_id="act_999"))
+    db.commit()
+    return db
+
+
+def _nada_rows(self, start, end, offers, affiliates):
+    if "4641" not in offers:
+        return []
+    return [
+        _row("1", 232, "25.00", sub3=NADA_CAMPAIGN, offer="Nada"),
+        _row("2", 232, "15.00", sub3=NADA_CAMPAIGN, offer="Nada"),
+        _row("3", 125, "20.00", sub3="{{campaign.id}}", offer="Nada"),      # literal macro: cannot be tied to a campaign
+        _row("4", 232, "9.00", sub3="120000000000009999", offer="Nada"),    # another account's campaign: never ours
+    ]
+
+
+def test_campaign_id_revenue_is_credited_to_its_bhm_account_row(monkeypatch):
+    """2026-12-08: Nada's link puts the Meta campaign id in sub3, so the account row read $0 while the group was right."""
+    monkeypatch.delenv("BHM_EVERFLOW_ACCOUNT_OFFERS", raising=False)
+    monkeypatch.setattr(pnl, "_everflow_account_ids", lambda: set())
+    monkeypatch.setattr(pnl, "_recover_macro_adsets", lambda db, rows: rows)
+    monkeypatch.setattr(BhmEverflowService, "get_internal_conversions", _nada_rows)
+    start, end = date(2026, 12, 1), date(2026, 12, 8)
+    revenue, events, _, source, incomplete, _, _ = pnl._revenue_for_account(_db_with_nada_campaign(), SPLITERO, start, end)
+    assert (revenue, events, source, incomplete) == (Decimal("40.00"), 2, "bhm_everflow_live", False)
+    # Loan Depot owns neither the campaign nor the offer: nothing is credited to it from this report.
+    assert pnl._revenue_for_account(_db_with_nada_campaign(), LOANDEPOT, start, end)[0] == Decimal("0")
+
+
+def test_credited_campaign_revenue_is_not_counted_again_in_the_all_accounts_extras(monkeypatch):
+    monkeypatch.delenv("BHM_EVERFLOW_ACCOUNT_OFFERS", raising=False)
+    monkeypatch.setattr(pnl, "_everflow_account_ids", lambda: set())
+    monkeypatch.setattr(pnl, "_recover_macro_adsets", lambda db, rows: rows)
+    monkeypatch.setattr(BhmEverflowService, "get_internal_conversions", _nada_rows)
+    start, end = date(2026, 12, 1), date(2026, 12, 8)
+    db = _db_with_nada_campaign()
+    by_campaign: dict = {}
+    unplaced, ok = pnl._bhm_everflow_unplaced_revenue(db, [SPLITERO], start, end, by_campaign=by_campaign)
+    # only the literal {{campaign.id}} $20 is left: the $40 is on the account row, the $9 is another account's
+    assert (unplaced, ok) == (Decimal("20.00"), True)
+    assert by_campaign == {pnl._campaign_key_for_account(SPLITERO): Decimal("20.00")}
+    account_revenue = pnl._revenue_for_account(db, SPLITERO, start, end)[0]
+    assert account_revenue + unplaced == Decimal("60.00")      # the old all-accounts total ($40 + $20), unchanged
+
+
+def test_switchboard_style_report_still_ignores_campaign_ids():
+    """The ad-set-only rule for Switchboard accounts is a Steve decision; the new flag defaults off."""
+    db = _db_with_nada_campaign()
+    report = {"adsets": {NADA_CAMPAIGN: {"revenue": Decimal("40"), "events": 2, "event_breakdown": {}}}}
+    assert pnl._everflow_revenue_from_report(db, SPLITERO, report)[0] == Decimal("0")
+    assert pnl._everflow_revenue_from_report(db, SPLITERO, report, credit_campaign_ids=True)[0] == Decimal("40")
+
+
+def test_campaign_id_on_another_accounts_offer_is_not_lost(monkeypatch):
+    """A BHM campaign id seen on an offer its own account does not read is never credited on that row, so the
+    all-accounts extras must still count it (nothing may fall between the two)."""
+    monkeypatch.delenv("BHM_EVERFLOW_ACCOUNT_OFFERS", raising=False)
+    monkeypatch.setattr(pnl, "_everflow_account_ids", lambda: set())
+    monkeypatch.setattr(pnl, "_recover_macro_adsets", lambda db, rows: rows)
+    monkeypatch.setattr(BhmEverflowService, "get_internal_conversions", lambda self, s, e, offers, aff: [
+        _row("1", 232, "11.00", sub3=NADA_CAMPAIGN),
+    ] if "4566" in offers else [])           # Loan Depot's offer carries a Splitero-account campaign id
+    unplaced, ok = pnl._bhm_everflow_unplaced_revenue(_db_with_nada_campaign(), [SPLITERO, LOANDEPOT], date(2026, 12, 1), date(2026, 12, 8))
+    assert (unplaced, ok) == (Decimal("11.00"), True)

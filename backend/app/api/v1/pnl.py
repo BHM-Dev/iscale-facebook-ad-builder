@@ -770,6 +770,8 @@ def _everflow_revenue_from_report(
     db: Session,
     account_id: str,
     report: dict,
+    *,
+    credit_campaign_ids: bool = False,
 ) -> tuple[Decimal, int, int, str, bool, Decimal, dict]:
     adset_ids = {
         row[0]
@@ -783,6 +785,23 @@ def _everflow_revenue_from_report(
     }
 
     by_adset = report.get("adsets") or {}
+    # BHM Everflow only (Steve, 2026-12-08): Nada's tracking link carries the Meta CAMPAIGN id in sub3, so its revenue
+    # never matched an ad set and the account row read $0 while the group was right. A campaign id belongs to exactly
+    # one account, so crediting it here cannot double count across accounts; _bhm_everflow_unplaced_revenue skips these
+    # same rows so the all-accounts total does not count them twice. Switchboard accounts keep ad-set-only attribution.
+    campaign_ids: set[str] = set()
+    if credit_campaign_ids:
+        normalized = normalize_account_id(account_id)
+        campaign_ids = {
+            str(row[0])
+            for row in db.query(FacebookCampaign.fb_campaign_id)
+            .filter(
+                FacebookCampaign.fb_account_id.in_({normalized, normalized.removeprefix("act_")}),
+                FacebookCampaign.fb_campaign_id.isnot(None),
+            )
+            .all()
+            if row[0]
+        }
 
     # Ad-set-attributable ONLY, per account — NOT the offer-wide total any more.
     # Steve, 2026-09-09: RHO and RHO 4 both run the "Get Business Coverage" offer,
@@ -797,7 +816,7 @@ def _everflow_revenue_from_report(
     # Trade-off accepted: this account's number no longer auto-reconciles to
     # the whole-offer Switchboard portal figure when the offer spans accounts
     # outside this tool — it reconciles to what's actually this account's own.
-    matched = {aid: m for aid, m in by_adset.items() if aid in adset_ids}
+    matched = {aid: m for aid, m in by_adset.items() if aid in adset_ids or aid in campaign_ids}
     revenue = sum((_money(m.get("revenue")) for m in matched.values()), Decimal("0"))
     events = sum((int(m.get("events") or 0) for m in matched.values()), 0)
     event_breakdown: dict[str, dict] = {}
@@ -835,7 +854,7 @@ def _revenue_for_account(
         try:
             rows = _bhm_everflow_rows(db, _bhm_everflow_offer_map()[normalize_account_id(account_id)], start, end)
             report = EverflowService()._aggregate_rows(rows)
-            return _with_source(_everflow_revenue_from_report(db, account_id, report), "bhm_everflow_live")
+            return _with_source(_everflow_revenue_from_report(db, account_id, report, credit_campaign_ids=True), "bhm_everflow_live")
         except Exception as exc:  # noqa: BLE001
             logger.warning("BHM Everflow revenue failed for %s: %s", account_id, exc)
             return Decimal("0"), 0, 0, "bhm_everflow_unavailable", True, Decimal("0"), {}
@@ -858,7 +877,7 @@ def _bhm_everflow_monthly_revenue_cache(
     out = {}
     for month_start, month_rows in by_month.items():
         report = EverflowService()._aggregate_rows(month_rows)
-        out[month_start] = _with_source(_everflow_revenue_from_report(db, account_id, report), "bhm_everflow_live")
+        out[month_start] = _with_source(_everflow_revenue_from_report(db, account_id, report, credit_campaign_ids=True), "bhm_everflow_live")
     return out
 
 
@@ -1551,7 +1570,7 @@ def _bhm_everflow_unplaced_revenue(
     try:
         # One pull per offer (the service caches per offer anyway) so each conversion's campaign is known.
         rows = [
-            {**r, "_pnl_campaign": offer_campaign[offer]}
+            {**r, "_pnl_campaign": offer_campaign[offer], "_pnl_offer": offer}
             for offer in sorted(offer_campaign)
             for r in _bhm_everflow_rows(db, {offer}, start, end)
         ]
@@ -1561,6 +1580,16 @@ def _bhm_everflow_unplaced_revenue(
             .filter(FacebookCampaign.fb_campaign_id.isnot(None)).all()
             if r[1] and normalize_account_id(r[1]) in scope
         }
+        # Campaign ids of a BHM-Everflow account are credited on that account's own row now
+        # (_everflow_revenue_from_report, credit_campaign_ids), so they must not be added again here.
+        # Only when the row's offer is one of that account's own offers: the account row reads just those.
+        bhm_offer_map = _bhm_everflow_offer_map()
+        credited_campaigns = {
+            str(r[0]): bhm_offer_map[normalize_account_id(r[1])]
+            for r in db.query(FacebookCampaign.fb_campaign_id, FacebookCampaign.fb_account_id)
+            .filter(FacebookCampaign.fb_campaign_id.isnot(None)).all()
+            if r[1] and normalize_account_id(r[1]) in bhm_offer_map
+        }
     except Exception as exc:  # noqa: BLE001
         logger.warning("BHM Everflow unplaced-revenue lookup failed for %s..%s: %s", start, end, exc)
         return Decimal("0"), False
@@ -1568,7 +1597,7 @@ def _bhm_everflow_unplaced_revenue(
     per_campaign: dict[str, Decimal] = {}
     for r in rows:
         sub3 = str(r.get("sub3") or "").strip()
-        if sub3 in known_adsets:
+        if sub3 in known_adsets or r["_pnl_offer"] in credited_campaigns.get(sub3, ()):
             continue                 # already in that account's own row (or an out-of-scope account's)
         if META_ID_RE.fullmatch(sub3) and sub3 not in scoped_campaigns:
             continue                 # a Meta id we can't place in scope (e.g. another team's account) — never added
