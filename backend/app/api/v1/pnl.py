@@ -246,7 +246,36 @@ def _bhm_everflow_affiliates() -> set[str]:
 def _bhm_everflow_rows(db: Session, offer_ids: set[str], start: date, end: date) -> list[dict]:
     """Internal-affiliate conversions on these offers, with unexpanded {{adset.id}} recovered where possible."""
     rows = BhmEverflowService().get_internal_conversions(start, end, offer_ids, _bhm_everflow_affiliates())
-    return _recover_macro_adsets(db, rows)
+    owners = {acct for acct, offers in _bhm_everflow_offer_map().items() if offers & set(map(str, offer_ids))}
+    return _adset_from_sub2(db, _recover_macro_adsets(db, rows), owners)
+
+
+def _adset_from_sub2(db: Session, rows: list[dict], owner_accounts: set[str]) -> list[dict]:
+    """BHM links carry the Meta ad set id in sub2 and the campaign id in sub3 (Joel, 2026-12-08). The rest of the P&L
+    reads the ad set from sub3, so where sub2 is a known ad set id and sub3 is not, move sub2 into sub3. Rows already
+    carrying an ad set in sub3, or whose sub2 is not an ad set of the account(s) that own these offers (a quiz answer, or an
+    ad set on another account, which would otherwise be credited nowhere), are left untouched."""
+    cands = {
+        str(r.get("sub2") or "").strip() for r in rows
+        if META_ID_RE.fullmatch(str(r.get("sub2") or "").strip()) and str(r.get("sub2") or "").strip() != str(r.get("sub3") or "").strip()
+    }
+    if not cands:
+        return rows
+    owners = {normalize_account_id(a) for a in owner_accounts}
+    known = {
+        str(a[0]) for a in db.query(FacebookAdSet.fb_adset_id, FacebookAdSet.fb_account_id)
+        .filter(FacebookAdSet.fb_adset_id.in_(cands)).all()
+        if normalize_account_id(a[1] or "") in owners
+    }
+    if not known:
+        return rows
+    out = []
+    for r in rows:
+        sub2 = str(r.get("sub2") or "").strip()
+        if sub2 in known and str(r.get("sub3") or "").strip() not in known:
+            r = {**r, "sub3": sub2}
+        out.append(r)
+    return out
 
 
 def _bhm_macro_credit_enabled() -> bool:

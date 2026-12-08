@@ -266,3 +266,26 @@ def test_literal_macro_credit_is_off_when_an_offer_is_shared_by_two_accounts(mon
     assert pnl._bhm_macro_credit_enabled() is True
     revenue, events, _, _, _, _, breakdown = pnl._with_macro_credit(base, rows)
     assert (revenue, events, breakdown["Lead Accept"]["revenue"]) == (Decimal("20.00"), 1, Decimal("20.00"))
+
+
+def test_adset_id_in_sub2_is_read_when_sub3_holds_the_campaign():
+    """2026-12-08 (Joel): BHM links carry the ad set in sub2 and the campaign in sub3."""
+    db = _db()
+    db.add(FacebookAdSet(id="as1", campaign_id="x", name="a", optimization_goal="LEAD_GENERATION", fb_adset_id="120256351759130747", fb_account_id=SPLITERO))
+    db.commit()
+    rows = [
+        {"sub2": "120256351759130747", "sub3": NADA_CAMPAIGN},      # moved
+        {"sub2": "120256351759130747", "sub3": "{{campaign.id}}"},  # moved (macro in sub3)
+        {"sub2": "ASAP", "sub3": "brightoffersv2.5"},               # quiz answer: untouched
+        {"sub2": "120000000000008888", "sub3": NADA_CAMPAIGN},      # not one of our ad sets: untouched
+    ]
+    out = pnl._adset_from_sub2(db, rows, {SPLITERO})
+    assert [r["sub3"] for r in out] == ["120256351759130747", "120256351759130747", "brightoffersv2.5", NADA_CAMPAIGN]
+
+
+def test_sub2_ad_set_on_another_account_is_not_rewritten():
+    db = _db()
+    db.add(FacebookAdSet(id="as2", campaign_id="x", name="a", optimization_goal="LEAD_GENERATION", fb_adset_id="120256351759130747", fb_account_id=LOANDEPOT))
+    db.commit()
+    rows = [{"sub2": "120256351759130747", "sub3": NADA_CAMPAIGN}]
+    assert pnl._adset_from_sub2(db, rows, {SPLITERO})[0]["sub3"] == NADA_CAMPAIGN
