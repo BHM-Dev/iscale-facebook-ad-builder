@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { ChevronRight, ChevronLeft, Sparkles, Check, Image, FileText, Briefcase, Package, Users, Zap, Copy, CheckCircle, Upload, RefreshCw, TrendingUp, ExternalLink, X, Globe, Star, AlertTriangle } from 'lucide-react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useBrands } from '../context/BrandContext';
@@ -136,9 +136,29 @@ const buildReferenceCopyContext = (template) => {
     };
 };
 
+function BuildContextField({ label, options, value, onChange, empty, setup }) {
+    return (
+        <div>
+            <label className="block text-sm font-medium text-gray-700">
+                {label}
+                <select
+                    className="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm disabled:bg-gray-50"
+                    value={value?.id || ''}
+                    disabled={options.length <= 1}
+                    onChange={event => onChange(options.find(option => String(option.id) === event.target.value) || null)}
+                >
+                    <option value="">{options.length ? `Choose ${label.toLowerCase()}` : empty}</option>
+                    {options.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
+                </select>
+            </label>
+            {setup && options.length === 0 && <Link to={setup.path} className="mt-1 inline-block text-xs text-purple-700 underline">{setup.label}</Link>}
+        </div>
+    );
+}
+
 export default function AdRemix() {
     const [restoredDraft] = useState(restoreAdRemixDraft);
-    const { brands, customerProfiles } = useBrands();
+    const { brands, customerProfiles, loading: brandDataLoading } = useBrands();
     const { showError, showSuccess, showInfo, showWarning } = useToast();
     const { authFetch } = useAuth();
     const navigate = useNavigate();
@@ -149,7 +169,10 @@ export default function AdRemix() {
     // Age counts from when the draft was first saved, not the last refresh: the TTL
     // exists because Meta image URLs inside it expire.
     const draftSavedAtRef = useRef(restoredDraft.savedAt || null);
-    const [currentStep, setCurrentStep] = useState(() => restoredDraft.currentStep || 1);
+    const [currentStep, setCurrentStep] = useState(() => (
+        restoredDraft.prefillSource?.source === 'gethookd' && restoredDraft.currentStep >= 2 && restoredDraft.currentStep <= 4
+            ? 5 : restoredDraft.currentStep || 1
+    ));
     const [loading, setLoading] = useState(false);
     const [blueprint, setBlueprint] = useState(() => restoredDraft.blueprint || null);
     const [adConcept, setAdConcept] = useState(() => restoredDraft.adConcept || null);       // single concept (legacy)
@@ -187,7 +210,7 @@ export default function AdRemix() {
     // preventing the profile/product auto-skip from immediately re-triggering.
     const skipAutoAdvance = useRef(false);
 
-    const [wizardData, setWizardData] = useState(() => restoredDraft.wizardData || {
+    const [wizardSelections, setWizardData] = useState(() => restoredDraft.wizardData || {
         template: null,
         brand: null,
         product: null,
@@ -198,6 +221,28 @@ export default function AdRemix() {
             messaging: ''
         }
     });
+    const fromGetHookd = prefillSource?.source === 'gethookd';
+    const { wizardData, buildProducts, buildProfiles } = useMemo(() => {
+        if (!fromGetHookd) return { wizardData: wizardSelections };
+
+        const choose = (options, saved) => options.find(option => option.id === saved?.id)
+            || (options.length === 1 ? options[0] : null);
+        const brand = choose(brands, wizardSelections.brand);
+        const products = brand?.products || [];
+        const profiles = customerProfiles.filter(profile => brand?.profileIds?.includes(profile.id));
+
+        return {
+            wizardData: {
+                ...wizardSelections,
+                brand,
+                product: choose(products, wizardSelections.product),
+                profile: choose(profiles, wizardSelections.profile),
+            },
+            buildProducts: products,
+            buildProfiles: profiles,
+        };
+    }, [brands, customerProfiles, fromGetHookd, wizardSelections]);
+    const isReferenceTemplate = fromGetHookd || wizardData.template?.fromResearch || wizardData.template?.fromUploaded;
 
     useEffect(() => {
         const saved = safeSessionStorageSet(AD_REMIX_DRAFT_SESSION_KEY, JSON.stringify({
@@ -215,11 +260,11 @@ export default function AdRemix() {
             remixFbAdsetId,
             remixLinkUrl,
             remixSourceAdId,
-            wizardData,
+            wizardData: wizardSelections,
         }));
         // Never leave an older draft behind when the newer state does not fit.
         if (!saved) safeSessionStorageRemove(AD_REMIX_DRAFT_SESSION_KEY);
-    }, [currentStep, blueprint, adConcept, adConcepts, prefillSource, researchInspiration, uploadedInspiration, winningAdTemplate, pendingNiche, remixFbCampaignId, remixFbAdsetId, remixLinkUrl, remixSourceAdId, wizardData]);
+    }, [currentStep, blueprint, adConcept, adConcepts, prefillSource, researchInspiration, uploadedInspiration, winningAdTemplate, pendingNiche, remixFbCampaignId, remixFbAdsetId, remixLinkUrl, remixSourceAdId, wizardSelections]);
 
     // On mount: restore result if returning from Batch Generate
     useEffect(() => {
@@ -274,7 +319,9 @@ export default function AdRemix() {
                     messaging: creative.body || '',
                 },
             }));
-            if (creative.brand_id) {
+            if (creative.source === 'gethookd') {
+                setCurrentStep(5);
+            } else if (creative.brand_id) {
                 // Brand is already known from the drawer — store the ID and resolve
                 // it to a full brand object once the brands list loads (see effect below).
                 setPendingBrandId(creative.brand_id);
@@ -451,7 +498,11 @@ export default function AdRemix() {
         updateCampaignDetails('offer', formatResearchAngle(researchInspiration.angle));
     }, [currentStep, researchInspiration, wizardData.campaignDetails.offer]);
 
-    const steps = [
+    const steps = fromGetHookd ? [
+        { id: 5, name: 'Build', icon: FileText },
+        { id: 6, name: 'Generate', icon: Sparkles },
+        { id: 7, name: 'Results', icon: CheckCircle },
+    ] : [
         { id: 1, name: 'Template', icon: Image },
         { id: 2, name: 'Brand', icon: Briefcase },
         { id: 3, name: 'Product', icon: Package },
@@ -643,7 +694,6 @@ export default function AdRemix() {
             const saved = sessionStorage.getItem('pushModalForm');
             if (saved) savedForm = JSON.parse(saved);
         } catch (_) {}
-        const isReferenceTemplate = Boolean(wizardData.template?.fromResearch || wizardData.template?.fromUploaded);
         setPushForm({
             adset_id: savedForm.adset_id || '',
             // No cross-adset fallback here — scoped to this ad set, and the ad set itself
@@ -731,9 +781,7 @@ export default function AdRemix() {
             // Use owned winning/template images as iterate references.
             // Research images are competitor references only, so final Meta images
             // must be generated from text instead of deriving from competitor creative.
-            const referenceImageUrl = (wizardData.template?.fromResearch || wizardData.template?.fromUploaded)
-                ? null
-                : (wizardData.template?.image_url || null);
+            const referenceImageUrl = isReferenceTemplate ? null : (wizardData.template?.image_url || null);
 
             // Carry overlay settings from BatchGenerate localStorage so Ad Remix
             // images are consistently branded (niche label, offer line, CTA, logo).
@@ -748,6 +796,7 @@ export default function AdRemix() {
                 imageSizes: [{ width: 1080, height: 1080, name: 'Square' }],
                 niche: nicheLabel,
                 imageMode: referenceImageUrl ? 'iterate' : 'generate',
+                ...(fromGetHookd && { customPrompt: pushModal.image_generation_prompt }),
                 ...(referenceImageUrl && {
                     useProductImage: true,
                     productShots: [referenceImageUrl],
@@ -890,7 +939,11 @@ export default function AdRemix() {
                     campaign_urgency: wizardData.campaignDetails.urgency,
                     campaign_messaging: wizardData.campaignDetails.messaging,
                     niche: pendingNiche || "",
-                    research_inspiration: researchInspiration || null,
+                    research_inspiration: fromGetHookd ? {
+                        advertiser: prefillSource.ad_name,
+                        headline: prefillSource.headline,
+                        body: prefillSource.body,
+                    } : researchInspiration || null,
                     reference_copy_context: referenceCopyContext,
                 }
                 : {
@@ -955,7 +1008,7 @@ export default function AdRemix() {
                     <Sparkles size={24} className="text-purple-600" />
                     Build New Ad
                 </h1>
-                <p className="text-gray-600 mt-1">{researchInspiration ? 'Study a competitor creative and build an original ad in your brand voice.' : 'Start from a winning ad and rebuild it with your brand voice.'}</p>
+                {!fromGetHookd && <p className="text-gray-600 mt-1">{researchInspiration ? 'Study a competitor creative and build an original ad in your brand voice.' : 'Start from a winning ad and rebuild it with your brand voice.'}</p>}
             </div>
 
             {resumedDraft && currentStep > 1 && currentStep < 6 && (
@@ -1001,7 +1054,7 @@ export default function AdRemix() {
             </div>
 
             {/* Prefill banner — shown when launched from a winning ad */}
-            {prefillSource && (
+            {prefillSource && !fromGetHookd && (
                 <div className="mb-4 flex items-start gap-3 bg-purple-50 border border-purple-200 rounded-xl px-4 py-3 text-sm">
                     <Zap size={16} className="text-purple-600 mt-0.5 flex-shrink-0" />
                     <div>
@@ -1202,28 +1255,54 @@ export default function AdRemix() {
                 {/* Step 5: Campaign Details */}
                 {currentStep === 5 && (
                     <div>
-                        <h3 className="text-xl font-bold mb-2">Campaign Details</h3>
+                        <h3 className="text-xl font-bold mb-2">{fromGetHookd ? 'Build from this ad' : 'Campaign Details'}</h3>
                         <p className="text-gray-600 mb-4">
-                            {prefillSource
+                            {fromGetHookd ? 'Choose your brand and adapt the reference copy for your offer.' : prefillSource
                                 ? 'Pre-filled from your winning ad — adjust the angle or keep as-is to generate variations.'
                                 : 'Provide details to customize your remixed ad'}
                         </p>
 
-                        {prefillSource && (
+                        {fromGetHookd && (
+                            <div className="mb-5 flex items-center gap-3 rounded-lg border border-purple-200 bg-purple-50 p-3 text-sm text-purple-800">
+                                {prefillSource.image_url && <img src={prefillSource.image_url} alt="GetHookd reference creative" className="h-16 w-16 rounded object-contain" />}
+                                {prefillSource.gethookd_share_url
+                                    ? <a href={prefillSource.gethookd_share_url} target="_blank" rel="noreferrer" className="font-semibold underline">{prefillSource.ad_name}</a>
+                                    : <span className="font-semibold">{prefillSource.ad_name}</span>}
+                            </div>
+                        )}
+
+                        {prefillSource && !fromGetHookd && (
                             <div className="mb-5 p-3 bg-purple-50 border border-purple-200 rounded-lg text-xs text-purple-700">
                                 <span className="font-semibold">Source ad:</span> {prefillSource.ad_name} — edit the fields below to remix with a new angle, or leave them to generate copy variations on the same hook.
                             </div>
                         )}
 
                         <div className="space-y-4 max-w-2xl">
+                            {fromGetHookd && (
+                                <div className="grid gap-3 sm:grid-cols-3">
+                                    <BuildContextField label="Brand" options={brands} value={wizardData.brand}
+                                        onChange={brand => setWizardData(prev => ({ ...prev, brand, product: null, profile: null }))}
+                                        empty={brandDataLoading ? 'Loading brands…' : 'No brands available'}
+                                        setup={!brandDataLoading && { path: '/brands', label: 'Manage brands' }} />
+                                    <BuildContextField label="Product" options={buildProducts} value={wizardData.product}
+                                        onChange={product => updateData('product', product)}
+                                        empty={wizardData.brand ? 'No products configured' : 'Choose a brand first'}
+                                        setup={wizardData.brand && { path: '/products', label: 'Add a product' }} />
+                                    <BuildContextField label="Audience" options={buildProfiles} value={wizardData.profile}
+                                        onChange={profile => updateData('profile', profile)}
+                                        empty={wizardData.brand ? 'No audiences configured' : 'Choose a brand first'}
+                                        setup={wizardData.brand && { path: '/profiles', label: 'Add an audience' }} />
+                                </div>
+                            )}
                             <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-2">
+                                <label htmlFor="remix-offer" className="block text-sm font-medium text-gray-700 mb-2">
                                     Offer / Hook *
                                     {prefillSource && wizardData.campaignDetails.offer && (
                                         <span className="ml-2 text-xs font-normal text-purple-500">pre-filled from ad headline</span>
                                     )}
                                 </label>
                                 <input
+                                    id="remix-offer"
                                     type="text"
                                     value={wizardData.campaignDetails.offer}
                                     onChange={(e) => updateCampaignDetails('offer', e.target.value)}
@@ -1247,13 +1326,14 @@ export default function AdRemix() {
                             </div>
 
                             <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-2">
+                                <label htmlFor="remix-messaging" className="block text-sm font-medium text-gray-700 mb-2">
                                     Key Messaging *
                                     {prefillSource && wizardData.campaignDetails.messaging && (
                                         <span className="ml-2 text-xs font-normal text-purple-500">pre-filled from ad body</span>
                                     )}
                                 </label>
                                 <textarea
+                                    id="remix-messaging"
                                     value={wizardData.campaignDetails.messaging}
                                     onChange={(e) => updateCampaignDetails('messaging', e.target.value)}
                                     placeholder="e.g., Compare top carriers in minutes — no obligation, 100% free"
@@ -1406,6 +1486,10 @@ export default function AdRemix() {
                     {currentStep > 1 && currentStep <= 7 && currentStep !== 6 && (
                         <button
                             onClick={() => {
+                                if (fromGetHookd && currentStep === 5) {
+                                    navigate('/research');
+                                    return;
+                                }
                                 skipAutoAdvance.current = true;
                                 // From Results (7), go back to Campaign (5) to re-generate
                                 setCurrentStep(currentStep === 7 ? 5 : currentStep - 1);
@@ -1413,7 +1497,7 @@ export default function AdRemix() {
                             className="flex items-center gap-2 px-6 py-3 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 font-medium"
                         >
                             <ChevronLeft size={20} />
-                            {currentStep === 7 ? 'Edit & Re-generate' : 'Back'}
+                            {currentStep === 7 ? 'Edit & Re-generate' : fromGetHookd ? 'Back to Research' : 'Back'}
                         </button>
                     )}
 
