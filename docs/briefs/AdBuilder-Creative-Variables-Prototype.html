@@ -142,7 +142,8 @@ const SEED=[
 const ANGLES=['Cost','Identity','Qualification','Risk','Authority','Regulation','Proof'];
 let S, EV=[], dim='angle', tele='events', sel=null;
 
-function load(){S=JSON.parse(JSON.stringify(SEED));EV=[];dim='angle';sel=null;document.getElementById('d-sess').textContent=SESS;render();closeDrawer();log('variables_view_opened',{dimension:dim})}
+let lastFlag='';
+function load(){S=JSON.parse(JSON.stringify(SEED));EV=[];dim='angle';sel=null;M=null;lastFlag='';$('cellinfo').innerHTML='';document.getElementById('d-sess').textContent=SESS;render();closeDrawer();log('variables_view_opened',{dimension:dim})}
 function resetAll(){load()}
 function log(n,p){EV.push({t:new Date().toISOString().slice(11,19),event:n,session_id:SESS,...p});document.getElementById('d-ev').textContent=EV.length;if(document.getElementById('tele').classList.contains('open'))teleRender()}
 const $=id=>document.getElementById(id);
@@ -165,7 +166,7 @@ function render(){
   $('covsub').textContent=`${S.filter(c=>c.angle).length} of ${S.length} concepts · untagged ${usd(all-total)} shown separately`;
   const top=rows[0];
   $('flagbox').innerHTML=(top&&top.share>.5&&dim!=='sub')?`<div class="flag"><b>${top.k}</b> is ${Math.round(top.share*100)}% of tagged spend (${usd(top.sp)}). If that drops 30% you need to replace ${usd(top.sp*.3)} per 14 days. Build a second pillar.</div>`:'';
-  if(top&&top.share>.5&&dim!=='sub')log('concentration_flag_shown',{dimension:dim,value:top.k});
+  const fk=(top&&top.share>.5&&dim!=='sub')?dim+':'+top.k:'';if(fk&&fk!==lastFlag)log('concentration_flag_shown',{dimension:dim,value:top.k});lastFlag=fk;
   $('rolltitle').textContent='Rollup by '+({angle:'angle',sub:'angle › sub-angle',format:'format'}[dim]);
   $('roll').innerHTML=`<tr><th>${dim==='format'?'Format':'Variable'}</th><th class="n">Concepts</th><th class="n">Spend</th><th>Share of tagged</th><th class="n">Leads</th><th class="n">CPL</th><th class="n">Est. profit</th></tr>`+
    rows.map(r=>`<tr${r.enough?'':' class="dim"'}><td>${r.k} ${r.enough?'':'<span class="pill">inconclusive</span>'}${r.share>.5&&dim!=='sub'?' <span class="pill flag2">&gt;50%</span>':''}</td><td class="n">${r.n}</td><td class="n">${usd(r.sp)}</td><td><span class="bar2"><i style="width:${r.share*100}%"></i></span>${Math.round(r.share*100)}%</td><td class="n">${r.ld}</td><td class="n">${r.cpl?'$'+r.cpl.toFixed(2):'—'}</td><td class="n ${r.pr>=0?'pos':'neg'}">${r.enough?usd(r.pr):'—'}</td></tr>`).join('')+
@@ -201,11 +202,11 @@ function pickCell(a,f){
 }
 function setDim(d){dim=d;log('variables_view_opened',{dimension:d});render()}
 function renderQueue(){
-  const q=S.filter(c=>!c.angle);$('qcount').textContent=q.length+' to confirm';
+  const q=S.filter(c=>!c.angle&&!c.skipped);$('qcount').textContent=q.length+' to confirm';
   $('queue').innerHTML=q.length?`<tr><th>Concept</th><th class="n">Spend</th><th>Suggested tag</th><th></th></tr>`+q.map(c=>`<tr><td>${c.k}<br><span class="dim" style="font-size:12px">${c.msg}</span></td><td class="n">${usd(c.spend)}</td><td><span class="sug">${c.sug.angle} › ${c.sug.sub}</span><span class="pill">AI suggested</span></td><td><button class="btn pri" onclick="confirmTag('${c.k}')">Confirm</button> <button class="btn" onclick="rejectTag('${c.k}')">Skip</button></td></tr>`).join(''):'<tr><td class="pos">Everything with spend is tagged.</td></tr>';
 }
 function confirmTag(k){const c=S.find(x=>x.k===k);c.angle=c.sug.angle;c.sub=c.sug.sub;log('tag_suggestion_confirmed',{concept:k,angle:c.angle});render()}
-function rejectTag(k){const c=S.find(x=>x.k===k);log('tag_suggestion_rejected',{concept:k});c.sug={angle:'(needs manual pick)',sub:'—'};render()}
+function rejectTag(k){const c=S.find(x=>x.k===k);log('tag_suggestion_rejected',{concept:k});c.skipped=true;render()}
 
 // Make Similar
 let M=null;
@@ -223,9 +224,9 @@ function drawRender(){
   <div class="field"><label>Message ${fm?'':'(change this)'}</label>${fm?`<div class="locked">${c.msg}</div>`:`<textarea oninput="M.msg=this.value;drawRender2()" placeholder="${c.msg}">${M.msg}</textarea>`}</div>
   <div class="field"><label>Offer, CTA, audience, disclosures</label><div class="locked">Same as original</div></div>
   <button class="btn pri" id="mkbtn" ${diff?'':'disabled'} onclick="createSimilar()">Create draft in Launch Ads</button>
-  <p class="dim" style="font-size:12px">${diff?'Ready. Nothing is sent to Meta; this opens Launch Ads at the Campaign step.':'Disabled until the candidate differs in the one variable you chose.'}</p><div id="mkres"></div>`;
+  <p class="dim" id="mkhelp" style="font-size:12px">${diff?'Ready. Nothing is sent to Meta; this opens Launch Ads at the Campaign step.':'Disabled until the candidate differs in the one variable you chose.'}</p><div id="mkres"></div>`;
 }
-function drawRender2(){const c=M.c;const ok=M.msg.trim()&&M.msg.trim()!==c.msg;$('mkbtn').disabled=!ok}
+function drawRender2(){const c=M.c;const ok=M.msg.trim()&&M.msg.trim()!==c.msg;$('mkbtn').disabled=!ok;$('mkhelp').textContent=ok?'Ready. Nothing is sent to Meta; this opens Launch Ads at the Campaign step.':'Disabled until the candidate differs in the one variable you chose.'}
 function createSimilar(){const c=M.c;const v=M.mode==='format'?M.fmt:M.msg.trim();
   log('make_similar_created',{mode:M.mode,parent_concept_key:c.k,vary_dimension:M.mode,value:v});
   $('mkres').innerHTML=`<div class="res"><b>Draft saved (prototype).</b><br>parent_concept_key: ${c.k}<br>vary_dimension: ${M.mode}<br>Result readout appears on Winners once the child reaches 10 leads. Until then: "No results yet".</div>`}
