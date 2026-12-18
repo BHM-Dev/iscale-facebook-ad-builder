@@ -1,3 +1,4 @@
+import pytest
 from app.services.naming_presets import concept_from_filename
 from app.services.winners_service import group_winner_rows, rank_winner_rows
 
@@ -137,3 +138,103 @@ def test_ads_without_rpl_are_not_counted_as_pure_cost():
     rows = group_winner_rows([], insights, {"as1": {"rpl": 50, "max_cpl": 38}}, {}, {}, "creative", set())
     row = rows[0]
     assert row["est_revenue"] == 200 and row["est_profit"] == 100 and row["est_partial"] is True
+
+
+# --- Creative variables, Phase 1: format rollup -------------------------------------------------
+
+
+def _row(label, spend, leads, profit=None, partial=False, concept=None):
+    return {"label": label, "key": label, "spend": spend, "leads": leads, "est_profit": profit,
+            "est_partial": partial, "concept": concept or label}
+
+
+def test_format_parser_reads_only_the_placement_tag():
+    from app.services.naming_presets import format_from_filename
+    assert format_from_filename("BW1-A-01-SurveyCosts-IMG-1x1.jpg") == "Image"
+    assert format_from_filename("AUTO-20V-H1-B1-C2-NoTickets-VID-9x16.mp4") == "Video"
+    assert format_from_filename("x-vid-4x5") == "Video"
+    # No tag: a real file extension is the fallback; the tag still wins over a conflicting extension.
+    assert format_from_filename("CTRL-LAND-01-1x1.jpg") == "Image"
+    assert format_from_filename("clip-final.MP4") == "Video"
+    assert format_from_filename("A-B-01-X-VID-9x16.jpg") == "Video"
+    for name in ("Abel Test Ad", "Florist - Cost Reframe - V1", "RB-LIMO-04-PartyBusCosts", "", None, "notes.txt"):
+        assert format_from_filename(name) is None
+
+
+def test_format_rollup_splits_known_and_unknown_and_reports_coverage():
+    from app.services.winners_service import rollup_by_format
+    out = rollup_by_format([
+        _row("BW1-A-01-RepoCosts-IMG-1x1.jpg", 600, 9, profit=-258, concept="RepoCosts"),
+        _row("BW1-A-01-MailCosts-IMG-1x1.jpg", 400, 22, profit=436, concept="MailCosts"),
+        _row("AUTO-20V-H1-B1-C2-NoTickets-VID-9x16.mp4", 500, 20, profit=260, concept="NoTickets"),
+        _row("Abel Test Ad", 100, 1),
+    ], min_leads=10)
+    by = {r["value"]: r for r in out["rows"]}
+    assert set(by) == {"Image", "Video"}
+    assert by["Image"]["creatives"] == 2 and by["Image"]["concepts"] == 2
+    assert by["Image"]["spend"] == 1000 and by["Image"]["leads"] == 31 and by["Image"]["est_profit"] == 178
+    assert by["Image"]["share"] == round(1000 / 1500, 4)
+    assert by["Video"]["cpl"] == 25.0
+    # Unknown spend is its own bucket and is included in totals, never spread over formats.
+    assert out["unknown"] == {"creatives": 1, "spend": 100, "leads": 1}
+    assert out["total_spend"] == 1600 and out["known_spend"] == 1500
+    assert out["coverage"] == round(1500 / 1600, 4)
+    assert [r["value"] for r in out["rows"]] == ["Image", "Video"]  # spend desc
+
+
+def test_format_rollup_flags_concentration_above_half_with_dollar_exposure():
+    from app.services.winners_service import rollup_by_format
+    out = rollup_by_format([
+        _row("A-B-01-X-IMG-1x1.jpg", 700, 30), _row("A-B-02-Y-VID-9x16.mp4", 300, 12)])
+    assert out["concentration"] == {"value": "Image", "share": 0.7, "spend": 700, "exposure": 210.0, "drop": 0.3}
+    even = rollup_by_format([_row("A-B-01-X-IMG-1x1.jpg", 500, 30), _row("A-B-02-Y-VID-9x16.mp4", 500, 12)])
+    assert even["concentration"] is None  # exactly 50% is not over the line
+
+
+def test_format_rollup_does_not_invent_profit_and_marks_partial():
+    from app.services.winners_service import rollup_by_format
+    out = rollup_by_format([
+        _row("A-B-01-X-IMG-1x1.jpg", 100, 5),                                   # no rpl for this ad set
+        _row("A-B-02-Y-VID-9x16.mp4", 200, 20, profit=150, partial=True),
+        _row("A-B-03-Z-VID-9x16.mp4", 50, 0)])                                  # no rpl, has spend
+    by = {r["value"]: r for r in out["rows"]}
+    assert by["Image"]["est_profit"] is None and by["Image"]["est_partial"] is True
+    assert by["Video"]["est_profit"] == 150 and by["Video"]["est_partial"] is True
+    assert by["Image"]["enough_data"] is False and by["Video"]["enough_data"] is True
+
+
+def test_format_rollup_empty_and_all_unknown_never_divide_by_zero():
+    from app.services.winners_service import rollup_by_format
+    empty = rollup_by_format([])
+    assert empty["rows"] == [] and empty["coverage"] == 0.0 and empty["concentration"] is None
+    none_known = rollup_by_format([_row("Abel Test Ad", 50, 2)])
+    assert none_known["rows"] == [] and none_known["coverage"] == 0.0 and none_known["unknown"]["spend"] == 50
+    assert none_known["total_spend"] == 50 and none_known["concentration"] is None
+
+
+def test_variables_route_hides_profit_without_pnl_permission_and_shares_validation(monkeypatch):
+    from fastapi import HTTPException
+    from app.api.v1 import winners as route
+
+    class User:
+        def __init__(self, pnl): self.pnl = pnl
+        def has_permission(self, name): return self.pnl and name == "pnl:read"
+
+    payload = {"rows": [_row("A-B-01-X-IMG-1x1.jpg", 100, 12, profit=40)], "date_preset": "last_14d",
+               "date_from": "2026-12-01", "date_to": "2026-12-14", "max_cpl_available": True, "max_cpl_reason": None}
+    monkeypatch.setattr(route, "get_winner_base_rows", lambda *a, **k: (payload, False))
+    monkeypatch.setattr(route, "_resolve_scoped_default_account", lambda user, acct: acct)
+
+    def call(user, **kw):
+        base = dict(ad_account_id="act_1", date_preset="last_14d", date_from=None, date_to=None,
+                    dimension="format", min_leads=10, db=None, current_user=user)
+        return route.get_winner_variables(**{**base, **kw})
+
+    assert call(User(True))["rows"][0]["est_profit"] == 40
+    assert call(User(False))["rows"][0]["est_profit"] is None
+    for bad in ({"date_from": "2026-12-01"}, {"date_from": "2026-12-09", "date_to": "2026-12-01"},
+                {"date_from": "nope", "date_to": "2026-12-01"}, {"ad_account_id": None}):
+        monkeypatch.setattr(route, "_resolve_scoped_default_account", lambda user, acct: acct)
+        with pytest.raises(HTTPException) as exc:
+            call(User(True), **bad)
+        assert exc.value.status_code == 400

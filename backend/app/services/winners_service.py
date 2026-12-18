@@ -14,7 +14,7 @@ from sqlalchemy import or_
 from app.models import DriveAsset, FacebookAd, FacebookAdSet, FacebookCampaign, normalize_account_id
 from app.services.facebook_service import FacebookService
 from app.services.max_cpl_service import compute_max_cpl
-from app.services.naming_presets import concept_from_filename, parse_adset_prefix
+from app.services.naming_presets import concept_from_filename, format_from_filename, parse_adset_prefix
 from app.services.redtrack_service import RedTrackService
 
 logger = logging.getLogger(__name__)
@@ -257,6 +257,84 @@ def rank_winner_rows(rows: Iterable[dict], min_leads: int = 10, max_cpl_availabl
 
     ranked.sort(key=key)
     return ranked
+
+
+CONCENTRATION_THRESHOLD = 0.5
+CONCENTRATION_DROP = 0.3
+
+
+def rollup_by_format(rows: Iterable[dict], min_leads: int = 10) -> dict:
+    """Roll creative-grain winner rows up by creative format (Image / Video).
+
+    Format comes only from the placement tag in the creative name. A creative with no tag is
+    "unknown": counted in the totals and reported as its own bucket, never spread across formats.
+    Profit uses the rows' own estimate (leads x niche revenue per lead - spend), so a format with
+    no revenue-per-lead data shows no profit rather than a made-up one.
+    """
+    known: dict[str, dict] = {}
+    unknown = {"creatives": 0, "spend": 0.0, "leads": 0}
+    for row in rows:
+        spend = _number(row.get("spend"))
+        leads = int(_number(row.get("leads")))
+        fmt = format_from_filename(row.get("label") or row.get("key"))
+        if fmt is None:
+            unknown["creatives"] += 1
+            unknown["spend"] += spend
+            unknown["leads"] += leads
+            continue
+        agg = known.setdefault(fmt, {
+            "value": fmt, "creatives": 0, "spend": 0.0, "leads": 0,
+            "est_profit": None, "est_partial": False, "_concepts": set(),
+        })
+        agg["creatives"] += 1
+        agg["spend"] += spend
+        agg["leads"] += leads
+        agg["_concepts"].add(str(row.get("concept") or row.get("label") or "").casefold())
+        profit = row.get("est_profit")
+        if profit is None:
+            if spend > 0:
+                agg["est_partial"] = True
+        else:
+            agg["est_profit"] = (agg["est_profit"] or 0.0) + _number(profit)
+            if row.get("est_partial"):
+                agg["est_partial"] = True
+
+    known_spend = sum(a["spend"] for a in known.values())
+    total_spend = known_spend + unknown["spend"]
+    out_rows = []
+    for agg in known.values():
+        concepts = agg.pop("_concepts")
+        spend, leads = agg["spend"], agg["leads"]
+        agg.update({
+            "concepts": len(concepts),
+            "spend": round(spend, 2),
+            "share": round(spend / known_spend, 4) if known_spend else 0.0,
+            "cpl": round(spend / leads, 2) if leads else None,
+            "est_profit": round(agg["est_profit"], 2) if agg["est_profit"] is not None else None,
+            "enough_data": leads >= min_leads,
+        })
+        out_rows.append(agg)
+    out_rows.sort(key=lambda r: (-r["spend"], r["value"]))
+
+    concentration = None
+    if out_rows and known_spend > 0 and out_rows[0]["share"] > CONCENTRATION_THRESHOLD:
+        top = out_rows[0]
+        concentration = {
+            "value": top["value"],
+            "share": top["share"],
+            "spend": top["spend"],
+            "exposure": round(top["spend"] * CONCENTRATION_DROP, 2),
+            "drop": CONCENTRATION_DROP,
+        }
+    return {
+        "dimension": "format",
+        "rows": out_rows,
+        "unknown": {**unknown, "spend": round(unknown["spend"], 2)},
+        "total_spend": round(total_spend, 2),
+        "known_spend": round(known_spend, 2),
+        "coverage": round(known_spend / total_spend, 4) if total_spend else 0.0,
+        "concentration": concentration,
+    }
 
 
 def _lock_for(key: tuple) -> threading.Lock:

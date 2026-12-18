@@ -83,6 +83,31 @@ def concept_from_filename(name: str | None) -> str:
     return re.sub(r"[_\s]+", "", base)
 
 
+_IMAGE_EXT = {"jpg", "jpeg", "png", "webp", "gif"}
+_VIDEO_EXT = {"mp4", "mov", "m4v", "webm"}
+
+
+def format_from_filename(name: str | None) -> str | None:
+    """Creative format ("Image" / "Video"), or None when the name says neither.
+
+    The `-IMG-` / `-VID-` placement tag wins (the same suffix `concept_from_filename` strips); a
+    plain file extension is the fallback for older names like `CTRL-LAND-01-1x1.jpg`. A name with
+    neither is unknown, never a guess.
+    """
+    base = re.split(r"[\\/]", str(name or ""))[-1]
+    ext_match = re.search(r"\.([a-z0-9]+)$", base, flags=re.IGNORECASE)
+    ext = ext_match.group(1).lower() if ext_match else ""
+    stem = base[: ext_match.start()] if ext_match else base
+    tag = re.search(r"-(IMG|VID)-(?:1x1|4x5|9x16)$", stem, flags=re.IGNORECASE)
+    if tag:
+        return "Video" if tag.group(1).upper() == "VID" else "Image"
+    if ext in _VIDEO_EXT:
+        return "Video"
+    if ext in _IMAGE_EXT:
+        return "Image"
+    return None
+
+
 def parse_adset_prefix(name: str | None) -> dict:
     """Parse the established ``WAVE-NICHE | ANGLE`` ad-set convention."""
     match = _ADSET_PREFIX.match((name or "").upper())

@@ -2,9 +2,10 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, ChevronRight, ExternalLink, RefreshCw } from 'lucide-react';
 import { authFetch } from '../lib/facebookApi';
 import { useToast } from '../context/ToastContext';
+import WinningVariables from './WinningVariables';
 
 const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1';
-const GROUPS = [['creative', 'Creative'], ['concept', 'Concept'], ['headline', 'Headline']];
+const GROUPS = [['creative', 'Creative'], ['concept', 'Concept'], ['headline', 'Headline'], ['variable', 'Variable']];
 
 const money = value => value == null ? '—' : new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(value);
 const preciseMoney = value => value == null ? '—' : new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value);
@@ -51,7 +52,7 @@ export default function WinningAds({ adAccountId, datePreset, dateFrom, dateTo }
   }, []);
 
   const load = useCallback(async () => {
-    if (!adAccountId) return;
+    if (!adAccountId || groupBy === 'variable') return;
     const requestId = ++requestRef.current;
     setLoading(true);
     setError('');
@@ -110,6 +111,9 @@ export default function WinningAds({ adAccountId, datePreset, dateFrom, dateTo }
     window.open(`/batch-generate?adId=${encodeURIComponent(row.top_spend_ad_id)}`, '_blank', 'noopener,noreferrer');
   };
 
+  const trackVariables = useCallback(() => track('winners_viewed', { group_by: 'variable' }), [track]);
+  const variableRange = effectiveRange.preset === 'custom' && dateFrom && dateTo ? 'custom' : effectiveRange.preset;
+
   if (!adAccountId) return <div className="p-8 text-center text-sm text-gray-500">Select an ad account to rank winning ads.</div>;
 
   return <div className="space-y-3 p-5">
@@ -119,14 +123,16 @@ export default function WinningAds({ adAccountId, datePreset, dateFrom, dateTo }
     <div className="flex flex-wrap items-end gap-3 rounded-xl border border-gray-200 bg-white p-3 shadow-sm">
       <div><div className="mb-1 text-[11px] font-semibold text-gray-500">Group by</div><div className="inline-flex rounded-lg border border-gray-200 bg-gray-50 p-0.5">{GROUPS.map(([value, label]) => <button key={value} type="button" onClick={() => { setGroupBy(value); setExpanded(new Set()); }} className={`rounded-md px-3 py-1.5 text-xs font-semibold ${groupBy === value ? 'bg-white text-gray-950 shadow-sm' : 'text-gray-500 hover:text-gray-800'}`}>{label}</button>)}</div></div>
       <label className="text-[11px] font-semibold text-gray-500">Min leads<input type="number" min="1" max="10000" value={minLeads} onChange={event => setMinLeads(Math.max(1, Number(event.target.value) || 1))} className="mt-1 block w-24 rounded-lg border border-gray-200 px-2 py-1.5 text-sm font-normal text-gray-800" /></label>
+      {groupBy !== 'variable' && <>
       <label className="text-[11px] font-semibold text-gray-500">Niche<select value={niche} onChange={event => setNiche(event.target.value)} className="mt-1 block min-w-40 rounded-lg border border-gray-200 px-2 py-1.5 text-sm font-normal normal-case text-gray-800"><option value="">All niches</option>{niches.map(item => <option key={item}>{item}</option>)}</select></label>
       <label className="flex items-center gap-2 pb-1.5 text-xs font-medium text-gray-700"><input type="checkbox" checked={activeOnly} onChange={event => setActiveOnly(event.target.checked)} className="rounded border-gray-300" />Active only</label>
       <label className="flex items-center gap-2 pb-1.5 text-xs font-medium text-gray-700"><input type="checkbox" checked={hideUnderFloor} onChange={event => setHideUnderFloor(event.target.checked)} className="rounded border-gray-300" />Hide under floor</label>
+      </>}
       <button type="button" onClick={load} className="ml-auto rounded-lg border border-gray-200 p-2 text-gray-500 hover:bg-gray-50" title="Refresh winners"><RefreshCw size={14} className={loading ? 'animate-spin' : ''} /></button>
-      {data && <div className="w-full border-t border-gray-100 pt-2 text-xs text-gray-500"><strong className="text-gray-800">{data.ranked_count}</strong> of {data.total_count} {groupBy === 'creative' ? 'creatives' : `${groupBy}s`} cleared the {data.min_leads}-lead floor.</div>}
+      {data && groupBy !== 'variable' && <div className="w-full border-t border-gray-100 pt-2 text-xs text-gray-500"><strong className="text-gray-800">{data.ranked_count}</strong> of {data.total_count} {groupBy === 'creative' ? 'creatives' : `${groupBy}s`} cleared the {data.min_leads}-lead floor.</div>}
     </div>
 
-    <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white shadow-sm">
+    {groupBy === 'variable' ? <WinningVariables adAccountId={adAccountId} datePreset={variableRange} dateFrom={dateFrom} dateTo={dateTo} minLeads={minLeads} onLoaded={trackVariables} /> : <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white shadow-sm">
       {error ? <div role="alert" className="p-8 text-center text-sm text-red-700">{error} <button type="button" onClick={load} className="ml-1 font-semibold underline">Retry</button></div> : loading && !data ? <div className="flex items-center justify-center gap-2 p-10 text-sm text-gray-400"><RefreshCw size={15} className="animate-spin" />Loading winning ads…</div> : !rows.length ? <div className="p-10 text-center text-sm text-gray-500">No ads match this account, range, and filter.</div> : <table className="min-w-[1180px] w-full text-left text-xs">
         <thead className="border-b border-gray-200 bg-gray-50 text-[10px] font-semibold text-gray-500"><tr><th className="w-8 px-2 py-3" /><th className="px-3 py-3">Creative</th><th className="px-3 py-3">Niches</th><th className="px-3 py-3 text-right">Ad sets</th><th className="px-3 py-3 text-right">Spend</th><th className="px-3 py-3 text-right">Leads</th><th className="px-3 py-3 text-right">CPL</th><th className="px-3 py-3 text-right" title="leads × this niche's revenue per lead − spend">Est. profit ⓘ</th><th className="px-3 py-3 text-right">RT revenue</th><th className="px-3 py-3">Status</th><th className="px-3 py-3 text-right">Actions</th></tr></thead>
         <tbody className="divide-y divide-gray-100">{rows.map(row => <React.Fragment key={row.key}>
@@ -144,6 +150,6 @@ export default function WinningAds({ adAccountId, datePreset, dateFrom, dateTo }
           {groupBy === 'concept' && expanded.has(row.key) && <tr className="bg-indigo-50/40"><td /><td colSpan="10" className="px-4 py-3"><div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">{row.details.map(detail => <div key={detail.ad_id} className="rounded-lg border border-indigo-100 bg-white px-3 py-2"><div className="flex items-center justify-between gap-3"><span className="font-semibold text-gray-800">{detail.niche_code || detail.niche || 'Unmapped niche'}</span><span className={`font-semibold ${cplClass(detail)}`}>{detail.cpl == null ? 'No leads' : `${preciseMoney(detail.cpl)} CPL`}</span></div><div className="mt-1 truncate text-[10px] text-gray-500" title={detail.ad_name}>{detail.ad_name}</div><div className="mt-1 text-[10px] text-gray-500">{money(detail.spend)} spend · {detail.leads} leads{detail.max_cpl != null ? ` · ${preciseMoney(detail.max_cpl)} Max CPL` : ''}</div></div>)}</div></td></tr>}
         </React.Fragment>)}</tbody>
       </table>}
-    </div>
+    </div>}
   </div>;
 }
