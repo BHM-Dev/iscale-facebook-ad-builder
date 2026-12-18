@@ -13,6 +13,7 @@ def _inputs():
             "status": "ACTIVE",
             "adset_id": "set-fun",
             "adset_name": "WW8-FUN | FLEET AND CREW",
+            "campaign_id": "camp-fun",
             "campaign_name": "RHO | ABO | VEHICLE W2 FUNERAL HOMES | CAPI",
         },
         {
@@ -23,6 +24,7 @@ def _inputs():
             "status": "PAUSED",
             "adset_id": "set-tow",
             "adset_name": "WW8-TOW | FLEET AND CREW",
+            "campaign_id": "camp-tow",
             "campaign_name": "RHO | ABO | VEHICLE W2 TOWING | CAPI",
         },
         {
@@ -78,6 +80,21 @@ def test_concept_group_combines_niches_and_calculates_estimate():
     assert fleet["active_ad_count"] == 1
     assert fleet["rt_coverage"] == "full"
     assert fleet["top_spend_ad_id"] == "ad-fun"
+
+
+def test_row_carries_campaign_only_when_single_for_relaunch():
+    rows = group_winner_rows(*_inputs(), group_by="concept")
+    fleet = next(row for row in rows if row["label"] == "FleetMargin")
+    # FleetMargin ran in two campaigns: no single one to preselect.
+    assert fleet["campaign_id"] is None
+    assert fleet["campaign_name"] is None
+    creative = group_winner_rows(*_inputs(), group_by="creative")
+    fun = next(row for row in creative if row["label"].startswith("WW8-FUN"))
+    assert fun["campaign_id"] == "camp-fun"
+    assert fun["campaign_name"] == "RHO | ABO | VEHICLE W2 FUNERAL HOMES | CAPI"
+    # Ad with no campaign_id on its local record: None, so the launcher falls back to manual pick.
+    fast = next(row for row in rows if row["label"] == "FastQuote")
+    assert fast["campaign_id"] is None
 
 
 def test_partial_estimate_and_floor_sort_after_ranked_rows():

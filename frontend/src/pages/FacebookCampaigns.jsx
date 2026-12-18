@@ -453,6 +453,8 @@ const FacebookCampaignWizardInner = () => {
                 }
                 setDriveRelaunchTarget(parsed);
                 localStorage.setItem('lastSelectedAdAccountId', parsed.account_id);
+                // The winning ad's own campaign: the Campaign step's last-used restore then selects it.
+                if (parsed.campaign_id) localStorage.setItem('lastSelectedCampaignId_' + parsed.account_id, String(parsed.campaign_id));
             } catch {
                 showWarning('The Winners relaunch handoff was unreadable. Continue manually below.');
                 return;
@@ -472,12 +474,20 @@ const FacebookCampaignWizardInner = () => {
             if (driveRelaunchTarget && selectedAdAccount.id !== driveRelaunchTarget.account_id) return;
             setCurrentStep(2);
         } else if (driveRelaunchTarget && currentStep === 2) {
-            // Winners relaunch never reuses the last-used campaign/ad set: a winning Limo creative must not land
-            // in yesterday's Tree Service ad set. Stop here so the buyer picks the target; the Creative step
-            // still preselects the files from driveRelaunchTarget.
+            const targetCampaignId = driveRelaunchTarget.campaign_id ? String(driveRelaunchTarget.campaign_id) : null;
+            const files = `${driveRelaunchTarget.drive_file_names?.[0] || 'this winner'}${driveRelaunchTarget.drive_file_ids.length > 1 ? ` and ${driveRelaunchTarget.drive_file_ids.length - 1} more` : ''}`;
+            if (targetCampaignId && !campaignData?.fbCampaignId) return; // still restoring; the timeout covers a campaign that never loads
             clearTimeout(driveLaunchTimeoutRef.current);
             setDriveLaunchActive(false);
-            showSuccess(`Pick the campaign and ad set for ${driveRelaunchTarget.drive_file_names?.[0] || 'this winner'}${driveRelaunchTarget.drive_file_ids.length > 1 ? ` and ${driveRelaunchTarget.drive_file_ids.length - 1} more` : ''}. The creative is preselected on the Creative step.`);
+            if (targetCampaignId && String(campaignData.fbCampaignId) === targetCampaignId) {
+                // Same campaign the winner already ran in. Ad set is still the buyer's call (usually a fresh one).
+                setCurrentStep(3);
+                showSuccess(`${campaignData.name || driveRelaunchTarget.campaign_name || 'The winner\'s campaign'} is preselected. Pick the ad set for ${files}; the creative is preselected on the Creative step.`);
+            } else {
+                // No known campaign (or it differs): never reuse the last-used one. A winning Limo creative must not
+                // land in yesterday's Tree Service ad set, so the buyer picks. Creative step still preselects files.
+                showSuccess(`Pick the campaign and ad set for ${files}. The creative is preselected on the Creative step.`);
+            }
         } else if (currentStep === 2 && campaignData?.fbCampaignId) {
             setCurrentStep(3);
         } else if (currentStep === 3 && adsetData?.fbAdsetId) {
@@ -985,7 +995,7 @@ const FacebookCampaignWizardInner = () => {
                             onNext={handleNext}
                             onBack={handleBack}
                             forceExistingMode={Boolean(quickAdTarget) || driveLaunchActive}
-                            freshSession={freshSession}
+                            freshSession={freshSession || Boolean(driveRelaunchTarget && !driveRelaunchTarget.campaign_id)}
                         />
                     )}
                     {currentStep === 3 && (
@@ -997,7 +1007,7 @@ const FacebookCampaignWizardInner = () => {
                             onNext={handleNext}
                             onBack={handleBack}
                             forceExistingMode={Boolean(quickAdTarget) || driveLaunchActive}
-                            freshSession={freshSession}
+                            freshSession={freshSession || Boolean(driveRelaunchTarget && !driveRelaunchTarget.campaign_id)}
                         />
                     )}
                     {currentStep === 4 && (

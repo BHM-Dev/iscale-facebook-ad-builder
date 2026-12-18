@@ -94,12 +94,14 @@ export default function WinningAds({ adAccountId, datePreset, dateFrom, dateTo }
         account_id: adAccountId,
         drive_file_ids: row.drive_file_ids,
         drive_file_names: row.drive_file_names || [],
+        campaign_id: row.campaign_id || null,
+        campaign_name: row.campaign_name || null,
         source: 'winners',
         created_at: Date.now(),
       }));
       track('winners_relaunch', { count: row.drive_file_ids.length, group_by: groupBy });
       window.open('/facebook-campaigns', '_blank', 'noopener,noreferrer');
-      showSuccess(`Opening Launch Ads: pick the campaign and ad set, then ${row.drive_file_ids.length === 1 ? 'this creative is' : `these ${row.drive_file_ids.length} creatives are`} preselected.`);
+      showSuccess(`Opening Launch Ads${row.campaign_name ? ` with ${row.campaign_name} preselected` : ''}: pick the ${row.campaign_id ? '' : 'campaign and '}ad set, then ${row.drive_file_ids.length === 1 ? 'this creative is' : `these ${row.drive_file_ids.length} creatives are`} preselected.`);
     } catch {
       showError('Could not prepare the Drive relaunch. Check browser storage and try again.');
     }

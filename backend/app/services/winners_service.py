@@ -114,8 +114,11 @@ def group_winner_rows(
                     "rt_coverage": "none",
                     "first_seen": _iso(local.get("created_at")),
                     "top_spend_ad_id": ad_id,
+                    "campaign_id": None,
+                    "campaign_name": None,
                     "details": [],
                     "_adsets": set(),
+                    "_campaigns": set(),
                     "_active_ids": set(),
                     "_rt_ids": set(),
                     "_known_rpl_ads": 0,
@@ -150,6 +153,8 @@ def group_winner_rows(
             row["leads"] += leads
             row["ad_ids"].append(ad_id)
             row["_adsets"].add(adset_id)
+            # An unknown campaign counts as its own value, so a mixed row never claims a single campaign.
+            row["_campaigns"].add(local.get("campaign_id") or "")
             if str(local.get("status") or "").upper() == "ACTIVE":
                 row["_active_ids"].add(ad_id)
             if niche and niche not in row["niches"]:
@@ -186,6 +191,9 @@ def group_winner_rows(
             if spend > row["_top_spend"]:
                 row["_top_spend"] = spend
                 row["top_spend_ad_id"] = ad_id
+                # Campaign the top-spend ad ran in: Relaunch preselects it instead of asking again.
+                row["campaign_id"] = local.get("campaign_id") or None
+                row["campaign_name"] = local.get("campaign_name") or None
                 row["image_url"] = (
                     (drive.get("thumbnail_url") or drive.get("image_url")) if drive else None
                 ) or local.get("thumbnail_url") or local.get("image_url") or row["image_url"]
@@ -211,6 +219,10 @@ def group_winner_rows(
     for row in groups.values():
         ad_count = len(row["ad_ids"])
         row["adset_count"] = len(row.pop("_adsets"))
+        # Relaunch preselects a campaign only when every ad in the row ran in that one campaign.
+        if len(row.pop("_campaigns")) != 1:
+            row["campaign_id"] = None
+            row["campaign_name"] = None
         row["active_ad_count"] = len(row.pop("_active_ids"))
         rt_count = len(row.pop("_rt_ids"))
         row["rt_coverage"] = "full" if rt_count == ad_count else "partial" if rt_count else "none"
@@ -379,6 +391,7 @@ def _local_ads(db, account_id: str) -> list[dict]:
         "created_at": ad.created_at,
         "adset_id": adset.fb_adset_id,
         "adset_name": adset.name,
+        "campaign_id": campaign.fb_campaign_id,
         "campaign_name": campaign.name,
     } for ad, adset, campaign in rows]
 
