@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Creative Variables — Prototype</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#14171c;--mut:#5f6b7a;--line:#e3e7ec;--acc:#2f5bea;--good:#127a4b;--goodbg:#e6f4ec;--bad:#b42318;--badbg:#fdeceb;--warn:#8a5a00;--warnbg:#fff4d6;--dash:#b9c1cc}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:var(--ink);background:var(--bg)}
+#dev{background:#14171c;color:#c9d1db;font:12px ui-monospace,Menlo,monospace;padding:8px 14px;display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center;position:sticky;top:0;z-index:30}
+#dev b{color:#fff}#dev button{font:inherit;background:#2a3038;color:#fff;border:1px solid #3a424c;border-radius:4px;padding:2px 8px;cursor:pointer}
+#dev .tag{background:#5b3b00;color:#ffd58a;padding:1px 6px;border-radius:3px}
+.wrap{max-width:1100px;margin:0 auto;padding:18px 14px 80px}
+h1{font-size:20px;margin:0 0 2px}.sub{color:var(--mut);margin:0 0 14px}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:12px 0}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:#fff}
+.seg button{border:0;background:#fff;padding:7px 13px;font:inherit;cursor:pointer;color:var(--mut)}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button.on{background:var(--ink);color:#fff}
+.seg.sm button{padding:5px 10px;font-size:13px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:14px}
+.card h2{font-size:14px;margin:0 0 8px}
+.cov{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.meter{flex:1;min-width:160px;height:8px;background:#e8ebef;border-radius:5px;overflow:hidden}
+.meter i{display:block;height:100%;background:var(--acc)}
+.flag{background:var(--warnbg);color:var(--warn);border:1px solid #f0d58a;border-radius:8px;padding:9px 12px;margin-bottom:12px}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:8px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+th{font-size:12px;color:var(--mut);font-weight:600}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+.tblwrap{overflow-x:auto}
+.bar2{display:inline-block;width:90px;height:8px;background:#e8ebef;border-radius:4px;vertical-align:middle;margin-right:6px;overflow:hidden}
+.bar2 i{display:block;height:100%;background:var(--acc)}
+.pos{color:var(--good)}.neg{color:var(--bad)}.dim{color:var(--mut)}
+.pill{font-size:11px;padding:2px 7px;border-radius:10px;border:1px solid var(--line);background:#f1f3f6;color:var(--mut)}
+.pill.flag2{background:var(--warnbg);border-color:#f0d58a;color:var(--warn)}
+.grid{display:grid;gap:8px;grid-template-columns:150px repeat(3,minmax(150px,1fr));min-width:640px}
+.gh{font-size:12px;color:var(--mut);font-weight:600;padding:4px}
+.gl{font-weight:600;padding:10px 4px}
+.cell{border:1px solid var(--line);border-radius:8px;padding:8px 10px;cursor:pointer;background:#fff;text-align:left;font:inherit;min-height:74px}
+.cell:hover{outline:2px solid var(--acc)}
+.cell small{display:block;color:var(--mut)}
+.cell.untested{border:1px dashed var(--dash);background:#fafbfc;color:var(--mut)}
+.cell.inconc{background:#f4f5f7}
+.cell.below{background:var(--badbg);border-color:#f3c5c1}
+.cell.prof{background:var(--goodbg);border-color:#b9e0c9}
+.legend{display:flex;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--mut);margin-top:8px}
+.legend span:before{content:"";display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px;border:1px solid var(--dash)}
+.legend .a:before{border-style:dashed;background:#fafbfc}.legend .b:before{background:#f4f5f7}.legend .c:before{background:var(--badbg)}.legend .d:before{background:var(--goodbg)}
+.sug{display:inline-flex;gap:6px;align-items:center;border:1px dashed var(--acc);color:var(--acc);border-radius:14px;padding:2px 10px;font-size:12px;margin-right:6px}
+button.btn{font:inherit;border:1px solid var(--line);background:#fff;border-radius:7px;padding:5px 11px;cursor:pointer}
+button.btn.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+button.btn:disabled{opacity:.45;cursor:not-allowed}
+#drawer{position:fixed;top:0;right:0;width:min(440px,100%);height:100%;background:#fff;border-left:1px solid var(--line);box-shadow:-8px 0 24px rgba(0,0,0,.08);transform:translateX(105%);transition:transform .2s;z-index:40;overflow:auto;padding:16px}
+#drawer.open{transform:none}
+.field{margin:10px 0}.field label{display:block;font-size:12px;color:var(--mut);margin-bottom:3px}
+.locked{background:#f1f3f6;border:1px solid var(--line);border-radius:7px;padding:7px 10px;color:var(--mut)}
+.locked:before{content:"🔒 "}
+select,textarea{width:100%;font:inherit;padding:7px 9px;border:1px solid var(--dash);border-radius:7px;background:#fff}
+textarea{min-height:64px}
+.res{background:var(--goodbg);border:1px solid #b9e0c9;border-radius:8px;padding:10px;margin-top:12px}
+#tele{position:fixed;left:0;right:0;bottom:0;background:#14171c;color:#c9d1db;font:12px ui-monospace,Menlo,monospace;max-height:42vh;overflow:auto;padding:10px 14px;display:none;z-index:50}
+#tele.open{display:block}#tele .tabs button{background:#2a3038;color:#fff;border:1px solid #3a424c;border-radius:4px;margin-right:6px;padding:2px 8px;cursor:pointer;font:inherit}
+#tele pre{margin:8px 0 0;white-space:pre-wrap}
+@media(max-width:640px){.wrap{padding:12px 10px 80px}th,td{padding:7px 5px}}
+</style>
+</head>
+<body>
+<div id="dev">
+  <b>Creative Variables</b><span>build: proto-0.1</span><span class="tag">SAMPLE DATA — not account numbers</span>
+  <span>session: <b id="d-sess">—</b></span><span>events: <b id="d-ev">0</b></span><span>view: <b id="d-route">—</b></span>
+  <button onclick="toggleTele()">Telemetry</button><button onclick="resetAll()">Reset</button>
+</div>
+
+<div class="wrap">
+  <h1>Winners</h1>
+  <p class="sub">RHO Commercial Insurance · last 14 days · group by <b>Variable</b> is the new view</p>
+
+  <div class="bar">
+    <div class="seg" aria-label="Group by">
+      <button disabled>Creative</button><button disabled>Concept</button><button disabled>Headline</button><button class="on">Variable</button>
+    </div>
+    <div class="seg sm" id="dimseg"></div>
+  </div>
+
+  <div class="card">
+    <div class="cov"><b id="covtxt"></b><div class="meter"><i id="covbar"></i></div><span class="dim" id="covsub"></span></div>
+  </div>
+
+  <div id="flagbox"></div>
+
+  <div class="card"><h2 id="rolltitle">Rollup</h2><div class="tblwrap"><table id="roll"></table></div></div>
+
+  <div class="card">
+    <h2>Gap grid — angle × format</h2>
+    <p class="sub" style="margin:0 0 10px">Counts concepts, not ads or sizes. Dashed = nothing tested yet. Click a cell.</p>
+    <div class="tblwrap"><div class="grid" id="grid"></div></div>
+    <div class="legend"><span class="a">Untested</span><span class="b">Inconclusive (&lt;10 leads)</span><span class="c">Below target</span><span class="d">Profitable</span></div>
+    <div id="cellinfo" style="margin-top:12px"></div>
+  </div>
+
+  <div class="card">
+    <h2>Tag queue <span class="pill" id="qcount"></span></h2>
+    <p class="sub" style="margin:0 0 8px">Suggestions are AI-drafted from the concept name and copy. Nothing counts until someone confirms it.</p>
+    <div class="tblwrap"><table id="queue"></table></div>
+  </div>
+</div>
+
+<aside id="drawer" aria-label="Make Similar">
+  <div style="display:flex;justify-content:space-between;align-items:center"><b>Make Similar</b><button class="btn" onclick="closeDrawer()">Close</button></div>
+  <div id="drawbody"></div>
+</aside>
+<div id="tele">
+  <div class="tabs"><button onclick="teleTab('events')">Events</button><button onclick="teleTab('session')">Session</button><button onclick="toggleTele()">Close</button></div>
+  <pre id="telebody"></pre>
+</div>
+
+<script>
+const SESS='sess_'+Math.random().toString(36).slice(2,8);
+const RPL=38, FLOOR=10;
+const FORMATS=['Static','Video UGC','Carousel'];
+const SEED=[
+ {k:'SmallBizCosts',angle:'Cost',sub:'Small business costs',format:'Static',spend:4200,leads:168,msg:'Small business owners overpay for coverage'},
+ {k:'SmallBizSplit',angle:'Cost',sub:'Split payments',format:'Static',spend:2600,leads:74,msg:'Split your premium into monthly payments'},
+ {k:'SmallBizSurprised',angle:'Cost',sub:'Price shock',format:'Static',spend:1500,leads:45,msg:'Surprised by your renewal quote?'},
+ {k:'SurveyCosts',angle:'Cost',sub:'Surveyors',format:'Static',spend:900,leads:38,msg:'What surveyors pay for coverage'},
+ {k:'ArmorCosts',angle:'Cost',sub:'Armored cars',format:'Static',spend:700,leads:12,msg:'What armored car operators pay'},
+ {k:'MailCosts',angle:'Cost',sub:'Mail carriers',format:'Static',spend:650,leads:22,msg:'What mail carriers pay for coverage'},
+ {k:'RepoCosts',angle:'Cost',sub:'Repo',format:'Static',spend:600,leads:9,msg:'What repo operators pay'},
+ {k:'CableCosts',angle:'Cost',sub:'Cable installers',format:'Static',spend:800,leads:31,msg:'What cable installers pay'},
+ {k:'FloristCostReframe',angle:'Cost',sub:'Florists',format:'Video UGC',spend:2300,leads:85,msg:'Reframe what florists spend on risk'},
+ {k:'LLCOwners',angle:'Identity',sub:'LLC owners',format:'Static',spend:3100,leads:112,msg:'If you own an LLC, read this'},
+ {k:'SmallBizQuiz',angle:'Qualification',sub:'Quiz',format:'Static',spend:1900,leads:31,msg:'Take the 30-second coverage quiz'},
+ {k:'FloristAuthority',angle:'Authority',sub:'Florists',format:'Video UGC',spend:1800,leads:60,msg:'Why florists are switching carriers'},
+ {k:'FloristRiskDelivery',angle:'Risk',sub:'Delivery',format:'Video UGC',spend:1100,leads:28,msg:'One delivery accident can cost the shop'},
+ // untagged
+ {k:'TOW-NewState',angle:null,sub:null,format:'Static',spend:1200,leads:40,msg:'New state rules for tow operators',sug:{angle:'Regulation',sub:'Tow operators'}},
+ {k:'TOW-MotorClub',angle:null,sub:null,format:'Static',spend:500,leads:15,msg:'Motor club coverage gaps',sug:{angle:'Authority',sub:'Tow operators'}},
+ {k:'TOW-NeedProof',angle:null,sub:null,format:'Static',spend:450,leads:6,msg:'Need proof of insurance fast?',sug:{angle:'Proof',sub:'Tow operators'}}
+];
+const ANGLES=['Cost','Identity','Qualification','Risk','Authority','Regulation','Proof'];
+let S, EV=[], dim='angle', tele='events', sel=null;
+
+function load(){S=JSON.parse(JSON.stringify(SEED));EV=[];dim='angle';sel=null;document.getElementById('d-sess').textContent=SESS;render();closeDrawer();log('variables_view_opened',{dimension:dim})}
+function resetAll(){load()}
+function log(n,p){EV.push({t:new Date().toISOString().slice(11,19),event:n,session_id:SESS,...p});document.getElementById('d-ev').textContent=EV.length;if(document.getElementById('tele').classList.contains('open'))teleRender()}
+const $=id=>document.getElementById(id);
+const profit=c=>Math.round(c.leads*RPL-c.spend);
+const usd=n=>(n<0?'-':'')+'$'+Math.abs(Math.round(n)).toLocaleString();
+const tagged=()=>S.filter(c=>c.angle);
+
+function roll(){
+  const T=tagged(), total=T.reduce((a,c)=>a+c.spend,0), groups={};
+  T.forEach(c=>{const key=dim==='angle'?c.angle:dim==='sub'?c.angle+' › '+c.sub:c.format;(groups[key]=groups[key]||[]).push(c)});
+  const rows=Object.entries(groups).map(([k,a])=>{const sp=a.reduce((x,c)=>x+c.spend,0),ld=a.reduce((x,c)=>x+c.leads,0);
+    return{k,n:a.length,sp,ld,cpl:ld?sp/ld:null,pr:ld*RPL-sp,share:sp/total,enough:ld>=FLOOR}}).sort((a,b)=>b.sp-a.sp);
+  return{rows,total}
+}
+function render(){
+  $('d-route').textContent='variables/'+dim;
+  $('dimseg').innerHTML=[['angle','Angle'],['sub','Angle › Sub-angle'],['format','Format']].map(([v,l])=>`<button class="${dim===v?'on':''}" onclick="setDim('${v}')">${l}</button>`).join('');
+  const all=S.reduce((a,c)=>a+c.spend,0),{rows,total}=roll(),cov=total/all;
+  $('covtxt').textContent=`Tagged: ${Math.round(cov*100)}% of spend`;$('covbar').style.width=cov*100+'%';
+  $('covsub').textContent=`${S.filter(c=>c.angle).length} of ${S.length} concepts · untagged ${usd(all-total)} shown separately`;
+  const top=rows[0];
+  $('flagbox').innerHTML=(top&&top.share>.5&&dim!=='sub')?`<div class="flag"><b>${top.k}</b> is ${Math.round(top.share*100)}% of tagged spend (${usd(top.sp)}). If that drops 30% you need to replace ${usd(top.sp*.3)} per 14 days. Build a second pillar.</div>`:'';
+  if(top&&top.share>.5&&dim!=='sub')log('concentration_flag_shown',{dimension:dim,value:top.k});
+  $('rolltitle').textContent='Rollup by '+({angle:'angle',sub:'angle › sub-angle',format:'format'}[dim]);
+  $('roll').innerHTML=`<tr><th>${dim==='format'?'Format':'Variable'}</th><th class="n">Concepts</th><th class="n">Spend</th><th>Share of tagged</th><th class="n">Leads</th><th class="n">CPL</th><th class="n">Est. profit</th></tr>`+
+   rows.map(r=>`<tr${r.enough?'':' class="dim"'}><td>${r.k} ${r.enough?'':'<span class="pill">inconclusive</span>'}${r.share>.5&&dim!=='sub'?' <span class="pill flag2">&gt;50%</span>':''}</td><td class="n">${r.n}</td><td class="n">${usd(r.sp)}</td><td><span class="bar2"><i style="width:${r.share*100}%"></i></span>${Math.round(r.share*100)}%</td><td class="n">${r.ld}</td><td class="n">${r.cpl?'$'+r.cpl.toFixed(2):'—'}</td><td class="n ${r.pr>=0?'pos':'neg'}">${r.enough?usd(r.pr):'—'}</td></tr>`).join('')+
+   `<tr class="dim"><td>Untagged</td><td class="n">${S.length-S.filter(c=>c.angle).length}</td><td class="n">${usd(all-total)}</td><td colspan="4">not spread across tags</td></tr>`;
+  renderGrid();renderQueue();
+}
+function cellData(a,f){const c=tagged().filter(x=>x.angle===a&&x.format===f);const sp=c.reduce((x,y)=>x+y.spend,0),ld=c.reduce((x,y)=>x+y.leads,0),pr=ld*RPL-sp;
+  const st=!c.length?'untested':ld<FLOOR?'inconc':pr>0?'prof':'below';return{c,sp,ld,pr,st}}
+function renderGrid(){
+  let h='<div></div>'+FORMATS.map(f=>`<div class="gh">${f}</div>`).join('');
+  ANGLES.forEach(a=>{h+=`<div class="gl">${a}</div>`;FORMATS.forEach(f=>{const d=cellData(a,f);
+    const body=d.st==='untested'?'Untested':`${d.c.length} concept${d.c.length>1?'s':''}<small>${usd(d.sp)} · ${d.ld} leads</small><small class="${d.pr>=0?'pos':'neg'}">${d.ld>=FLOOR?usd(d.pr):'inconclusive'}</small>`;
+    h+=`<button class="cell ${d.st}" onclick="pickCell('${a}','${f}')">${body}</button>`})});
+  $('grid').innerHTML=h;
+}
+function pickCell(a,f){
+  const d=cellData(a,f);sel={a,f};log('gap_cell_clicked',{angle:a,format:f,status:d.st});
+  let h;
+  if(d.st==='untested'){
+    const sibling=tagged().filter(c=>c.angle===a&&c.format!==f&&c.leads>=FLOOR&&profit(c)>0).sort((x,y)=>profit(y)-profit(x))[0];
+    const other=tagged().filter(c=>c.format===f&&c.angle!==a&&c.leads>=FLOOR&&profit(c)>0).sort((x,y)=>profit(y)-profit(x))[0];
+    h=`<div class="flag" style="background:#eef3ff;border-color:#c6d4fb;color:var(--ink)"><b>${a} × ${f}</b> has never been tried.`+
+     (sibling?` ${a} already works in ${sibling.format} (${sibling.k}, ${usd(profit(sibling))}).`:'')+
+     (other?` ${f} already works for ${other.angle} (${other.k}, ${usd(profit(other))}).`:'')+
+     ` This is evidence worth a test, not proof it will pay here.</div>`+
+     (sibling?`<button class="btn pri" onclick="openDrawer('${sibling.k}','format','${f}')">Make Similar from ${sibling.k} → ${f}</button>`:'<span class="dim">No profitable neighbor to copy from yet.</span>');
+  }else{
+    h=`<b>${a} × ${f}</b> — ${d.c.length} concept(s)`+(d.ld<FLOOR?' <span class="pill">inconclusive: under 10 leads, no verdict</span>':'')+
+     `<table style="margin-top:6px"><tr><th>Concept</th><th class="n">Spend</th><th class="n">Leads</th><th class="n">Est. profit</th><th></th></tr>`+
+     d.c.map(c=>`<tr><td>${c.k}</td><td class="n">${usd(c.spend)}</td><td class="n">${c.leads}</td><td class="n ${profit(c)>=0?'pos':'neg'}">${c.leads>=FLOOR?usd(profit(c)):'—'}</td><td>${c.leads>=FLOOR&&profit(c)>0?`<button class="btn" onclick="openDrawer('${c.k}')">Make Similar</button>`:''}</td></tr>`).join('')+'</table>';
+  }
+  $('cellinfo').innerHTML=h;
+}
+function setDim(d){dim=d;log('variables_view_opened',{dimension:d});render()}
+function renderQueue(){
+  const q=S.filter(c=>!c.angle);$('qcount').textContent=q.length+' to confirm';
+  $('queue').innerHTML=q.length?`<tr><th>Concept</th><th class="n">Spend</th><th>Suggested tag</th><th></th></tr>`+q.map(c=>`<tr><td>${c.k}<br><span class="dim" style="font-size:12px">${c.msg}</span></td><td class="n">${usd(c.spend)}</td><td><span class="sug">${c.sug.angle} › ${c.sug.sub}</span><span class="pill">AI suggested</span></td><td><button class="btn pri" onclick="confirmTag('${c.k}')">Confirm</button> <button class="btn" onclick="rejectTag('${c.k}')">Skip</button></td></tr>`).join(''):'<tr><td class="pos">Everything with spend is tagged.</td></tr>';
+}
+function confirmTag(k){const c=S.find(x=>x.k===k);c.angle=c.sug.angle;c.sub=c.sug.sub;log('tag_suggestion_confirmed',{concept:k,angle:c.angle});render()}
+function rejectTag(k){const c=S.find(x=>x.k===k);log('tag_suggestion_rejected',{concept:k});c.sug={angle:'(needs manual pick)',sub:'—'};render()}
+
+// Make Similar
+let M=null;
+function openDrawer(k,mode,fmt){const c=S.find(x=>x.k===k);M={c,mode:mode||'format',fmt:fmt||'',msg:''};log('make_similar_started',{concept:k,mode:M.mode});drawRender();$('drawer').classList.add('open')}
+function closeDrawer(){$('drawer').classList.remove('open')}
+function setMode(m){M.mode=m;M.fmt='';M.msg='';drawRender()}
+function drawRender(){
+  const c=M.c,fm=M.mode==='format',diff=fm?(M.fmt&&M.fmt!==c.format):(M.msg.trim()&&M.msg.trim()!==c.msg);
+  $('drawbody').innerHTML=`<p class="sub">Original: <b>${c.k}</b> · ${c.angle} › ${c.sub} · ${usd(profit(c))} est. profit</p>
+  <div class="seg sm"><button class="${fm?'on':''}" onclick="setMode('format')">New format</button><button class="${fm?'':'on'}" onclick="setMode('message')">New message</button></div>
+  <p class="dim" style="margin:8px 0 0">${fm?'Keeps the message. Changes the format only.':'Keeps the format. Changes the message only.'}</p>
+  <div class="field"><label>Angle</label><div class="locked">${c.angle}</div></div>
+  <div class="field"><label>Sub-angle</label><div class="locked">${c.sub}</div></div>
+  <div class="field"><label>Format ${fm?'(change this)':''}</label>${fm?`<select onchange="M.fmt=this.value;drawRender()"><option value="">Choose…</option>${FORMATS.filter(f=>f!==c.format).map(f=>`<option ${M.fmt===f?'selected':''}>${f}</option>`).join('')}</select>`:`<div class="locked">${c.format}</div>`}</div>
+  <div class="field"><label>Message ${fm?'':'(change this)'}</label>${fm?`<div class="locked">${c.msg}</div>`:`<textarea oninput="M.msg=this.value;drawRender2()" placeholder="${c.msg}">${M.msg}</textarea>`}</div>
+  <div class="field"><label>Offer, CTA, audience, disclosures</label><div class="locked">Same as original</div></div>
+  <button class="btn pri" id="mkbtn" ${diff?'':'disabled'} onclick="createSimilar()">Create draft in Launch Ads</button>
+  <p class="dim" style="font-size:12px">${diff?'Ready. Nothing is sent to Meta; this opens Launch Ads at the Campaign step.':'Disabled until the candidate differs in the one variable you chose.'}</p><div id="mkres"></div>`;
+}
+function drawRender2(){const c=M.c;const ok=M.msg.trim()&&M.msg.trim()!==c.msg;$('mkbtn').disabled=!ok}
+function createSimilar(){const c=M.c;const v=M.mode==='format'?M.fmt:M.msg.trim();
+  log('make_similar_created',{mode:M.mode,parent_concept_key:c.k,vary_dimension:M.mode,value:v});
+  $('mkres').innerHTML=`<div class="res"><b>Draft saved (prototype).</b><br>parent_concept_key: ${c.k}<br>vary_dimension: ${M.mode}<br>Result readout appears on Winners once the child reaches 10 leads. Until then: "No results yet".</div>`}
+
+// telemetry
+function toggleTele(){const t=$('tele');t.classList.toggle('open');if(t.classList.contains('open'))teleRender()}
+function teleTab(t){tele=t;teleRender()}
+function teleRender(){$('telebody').textContent=tele==='events'?EV.map(e=>JSON.stringify(e)).join('\n')||'(no events yet)':JSON.stringify({session_id:SESS,dimension:dim,selected_cell:sel,tagged_concepts:tagged().length,total_concepts:S.length},null,2)}
+load();
+</script>
+</body>
+</html>
