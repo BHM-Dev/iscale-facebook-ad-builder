@@ -149,11 +149,13 @@ Phase 1 alone is weak (format only), so I would ship 1 and 1b together for Joel 
 
 ## 8. Open questions and dependencies
 
-1. **Vocabulary.** Who owns the angle/sub-angle list per brand? Proposed: seed from existing ad-set angle suffixes and Remix `CreativeAngle` rows, then Abel/Joel edit.
-2. **Which accounts.** Start with RHO Commercial Insurance only (the account that matters per current priority)?
+1. **Vocabulary.** **Decided (Steve, 2026-12-17): Joel owns the angle/sub-angle list.** Seed it from existing ad-set angle suffixes and Remix `CreativeAngle` rows; Joel edits.
+2. **Which accounts.** **Decided (Steve): apply to all accounts and verticals** (commercial, auto, gutters, Nada, others), not just RHO Commercial. Vocabulary is per brand/vertical.
+2a. **Tag source (ask Joel).** Can Joel add an Angle and Sub-angle line to the copy handoff files he already writes for Drive? That would tag concepts with no new work; Abel confirms at launch. Fallback: AI suggestions confirmed in the tag queue.
 3. **Hook tests.** Joel's `AUTO-20V-H#-B#-C#` video tests are in Drive but not in launched-ad names. Do they become a `hook` tag source once launched?
-4. **Cost ceiling and evidence minimum per offer.** The handoff asks for these before any scoring. We have max CPL and rpl per ad set; confirm the 10-lead floor is the right evidence minimum for the grid.
-5. **Joel/Abel adoption.** Per the standing rule, no feature announcement; the view lives inside Winners where they already work. Tam owns angle testing for email, so keep this scoped to Meta creative and confirm it doesn't collide with his system.
+4. **Cost ceiling and evidence minimum per offer (ask Joel and Abel).** The Builder Handoff says to set, before launch and per offer from historical economics: a cost ceiling per qualified lead, the minimum evidence required, the evaluation window, and how long buyer revenue takes to arrive. It deliberately gives no numbers ("Kim's dollar milestones reflect his accounts") and leaves them to the performance owner. We already have max CPL and rpl per ad set; the open items are the evidence minimum (our 10-lead floor is a placeholder) and the evaluation window per vertical.
+5. **Joel/Abel adoption.** Per the standing rule, no feature announcement; the view lives inside Winners where they already work. Ask whether they would look at the gap grid at all, and how they decide what to make next today.
+5a. **GetHookd.** It is Joel's competitor-research tool (saved ads and boards named after our verticals), reference-only via the Research bridge. It says nothing about how he iterates his own winners, so that question stays open for the call.
 6. **Replay safety.** The handoff flags that its importer double-counts on replay. Our `/winners` path reads Meta/RedTrack live, so it doesn't share that risk; a persisted test log (Phase 3) would need the same check.
 
 ## 9. What was and wasn't verified
