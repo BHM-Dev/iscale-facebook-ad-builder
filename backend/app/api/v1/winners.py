@@ -105,6 +105,7 @@ def get_winner_variables(
     if not current_user.has_permission("pnl:read"):
         for row in result["rows"]:
             row["est_profit"] = None
+            row["profit_per_dollar"] = None
     return {
         **result,
         "ad_account_id": normalize_account_id(account_id),
@@ -114,5 +115,6 @@ def get_winner_variables(
         "date_to": payload["date_to"],
         "max_cpl_available": payload["max_cpl_available"],
         "max_cpl_reason": payload["max_cpl_reason"],
+        "profit_hidden": not current_user.has_permission("pnl:read"),
         "cache_hit": cache_hit,
     }

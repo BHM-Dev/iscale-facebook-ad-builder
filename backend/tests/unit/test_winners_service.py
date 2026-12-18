@@ -176,7 +176,7 @@ def test_format_rollup_splits_known_and_unknown_and_reports_coverage():
     assert by["Image"]["share"] == round(1000 / 1500, 4)
     assert by["Video"]["cpl"] == 25.0
     # Unknown spend is its own bucket and is included in totals, never spread over formats.
-    assert out["unknown"] == {"creatives": 1, "spend": 100, "leads": 1}
+    assert out["unknown"] == {"creatives": 1, "spend": 100, "leads": 1, "names": ["Abel Test Ad"]}
     assert out["total_spend"] == 1600 and out["known_spend"] == 1500
     assert out["coverage"] == round(1500 / 1600, 4)
     assert [r["value"] for r in out["rows"]] == ["Image", "Video"]  # spend desc
@@ -201,6 +201,9 @@ def test_format_rollup_does_not_invent_profit_and_marks_partial():
     assert by["Image"]["est_profit"] is None and by["Image"]["est_partial"] is True
     assert by["Video"]["est_profit"] == 150 and by["Video"]["est_partial"] is True
     assert by["Image"]["enough_data"] is False and by["Video"]["enough_data"] is True
+    # The spend a partial estimate leaves out is reported, and profit per dollar needs a real profit.
+    assert by["Image"]["unestimated_spend"] == 100 and by["Image"]["profit_per_dollar"] is None
+    assert by["Video"]["unestimated_spend"] == 50 and by["Video"]["profit_per_dollar"] == round(150 / 250, 3)
 
 
 def test_format_rollup_empty_and_all_unknown_never_divide_by_zero():
@@ -231,7 +234,9 @@ def test_variables_route_hides_profit_without_pnl_permission_and_shares_validati
         return route.get_winner_variables(**{**base, **kw})
 
     assert call(User(True))["rows"][0]["est_profit"] == 40
-    assert call(User(False))["rows"][0]["est_profit"] is None
+    hidden = call(User(False))
+    assert hidden["rows"][0]["est_profit"] is None and hidden["rows"][0]["profit_per_dollar"] is None
+    assert hidden["profit_hidden"] is True and call(User(True))["profit_hidden"] is False
     for bad in ({"date_from": "2026-12-01"}, {"date_from": "2026-12-09", "date_to": "2026-12-01"},
                 {"date_from": "nope", "date_to": "2026-12-01"}, {"ad_account_id": None}):
         monkeypatch.setattr(route, "_resolve_scoped_default_account", lambda user, acct: acct)

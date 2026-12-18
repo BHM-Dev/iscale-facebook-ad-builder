@@ -111,8 +111,7 @@ export default function WinningAds({ adAccountId, datePreset, dateFrom, dateTo }
     window.open(`/batch-generate?adId=${encodeURIComponent(row.top_spend_ad_id)}`, '_blank', 'noopener,noreferrer');
   };
 
-  const trackVariables = useCallback(() => track('winners_viewed', { group_by: 'variable' }), [track]);
-  const variableRange = effectiveRange.preset === 'custom' && dateFrom && dateTo ? 'custom' : effectiveRange.preset;
+  useEffect(() => { if (groupBy === 'variable') track('winners_viewed', { group_by: 'variable' }); }, [groupBy, track]);
 
   if (!adAccountId) return <div className="p-8 text-center text-sm text-gray-500">Select an ad account to rank winning ads.</div>;
 
@@ -128,11 +127,11 @@ export default function WinningAds({ adAccountId, datePreset, dateFrom, dateTo }
       <label className="flex items-center gap-2 pb-1.5 text-xs font-medium text-gray-700"><input type="checkbox" checked={activeOnly} onChange={event => setActiveOnly(event.target.checked)} className="rounded border-gray-300" />Active only</label>
       <label className="flex items-center gap-2 pb-1.5 text-xs font-medium text-gray-700"><input type="checkbox" checked={hideUnderFloor} onChange={event => setHideUnderFloor(event.target.checked)} className="rounded border-gray-300" />Hide under floor</label>
       </>}
-      <button type="button" onClick={load} className="ml-auto rounded-lg border border-gray-200 p-2 text-gray-500 hover:bg-gray-50" title="Refresh winners"><RefreshCw size={14} className={loading ? 'animate-spin' : ''} /></button>
+      {groupBy !== 'variable' && <button type="button" onClick={load} className="ml-auto rounded-lg border border-gray-200 p-2 text-gray-500 hover:bg-gray-50" title="Refresh winners"><RefreshCw size={14} className={loading ? 'animate-spin' : ''} /></button>}
       {data && groupBy !== 'variable' && <div className="w-full border-t border-gray-100 pt-2 text-xs text-gray-500"><strong className="text-gray-800">{data.ranked_count}</strong> of {data.total_count} {groupBy === 'creative' ? 'creatives' : `${groupBy}s`} cleared the {data.min_leads}-lead floor.</div>}
     </div>
 
-    {groupBy === 'variable' ? <WinningVariables adAccountId={adAccountId} datePreset={variableRange} dateFrom={dateFrom} dateTo={dateTo} minLeads={minLeads} onLoaded={trackVariables} /> : <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white shadow-sm">
+    {groupBy === 'variable' ? <WinningVariables adAccountId={adAccountId} datePreset={effectiveRange.preset} dateFrom={dateFrom} dateTo={dateTo} minLeads={minLeads} /> : <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white shadow-sm">
       {error ? <div role="alert" className="p-8 text-center text-sm text-red-700">{error} <button type="button" onClick={load} className="ml-1 font-semibold underline">Retry</button></div> : loading && !data ? <div className="flex items-center justify-center gap-2 p-10 text-sm text-gray-400"><RefreshCw size={15} className="animate-spin" />Loading winning ads…</div> : !rows.length ? <div className="p-10 text-center text-sm text-gray-500">No ads match this account, range, and filter.</div> : <table className="min-w-[1180px] w-full text-left text-xs">
         <thead className="border-b border-gray-200 bg-gray-50 text-[10px] font-semibold text-gray-500"><tr><th className="w-8 px-2 py-3" /><th className="px-3 py-3">Creative</th><th className="px-3 py-3">Niches</th><th className="px-3 py-3 text-right">Ad sets</th><th className="px-3 py-3 text-right">Spend</th><th className="px-3 py-3 text-right">Leads</th><th className="px-3 py-3 text-right">CPL</th><th className="px-3 py-3 text-right" title="leads × this niche's revenue per lead − spend">Est. profit ⓘ</th><th className="px-3 py-3 text-right">RT revenue</th><th className="px-3 py-3">Status</th><th className="px-3 py-3 text-right">Actions</th></tr></thead>
         <tbody className="divide-y divide-gray-100">{rows.map(row => <React.Fragment key={row.key}>

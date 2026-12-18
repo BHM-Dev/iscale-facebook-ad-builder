@@ -272,7 +272,7 @@ def rollup_by_format(rows: Iterable[dict], min_leads: int = 10) -> dict:
     no revenue-per-lead data shows no profit rather than a made-up one.
     """
     known: dict[str, dict] = {}
-    unknown = {"creatives": 0, "spend": 0.0, "leads": 0}
+    unknown = {"creatives": 0, "spend": 0.0, "leads": 0, "_names": []}
     for row in rows:
         spend = _number(row.get("spend"))
         leads = int(_number(row.get("leads")))
@@ -281,10 +281,11 @@ def rollup_by_format(rows: Iterable[dict], min_leads: int = 10) -> dict:
             unknown["creatives"] += 1
             unknown["spend"] += spend
             unknown["leads"] += leads
+            unknown["_names"].append((spend, str(row.get("label") or row.get("key") or "")))
             continue
         agg = known.setdefault(fmt, {
             "value": fmt, "creatives": 0, "spend": 0.0, "leads": 0,
-            "est_profit": None, "est_partial": False, "_concepts": set(),
+            "est_profit": None, "est_partial": False, "unestimated_spend": 0.0, "_concepts": set(),
         })
         agg["creatives"] += 1
         agg["spend"] += spend
@@ -294,6 +295,7 @@ def rollup_by_format(rows: Iterable[dict], min_leads: int = 10) -> dict:
         if profit is None:
             if spend > 0:
                 agg["est_partial"] = True
+                agg["unestimated_spend"] += spend
         else:
             agg["est_profit"] = (agg["est_profit"] or 0.0) + _number(profit)
             if row.get("est_partial"):
@@ -311,6 +313,8 @@ def rollup_by_format(rows: Iterable[dict], min_leads: int = 10) -> dict:
             "share": round(spend / known_spend, 4) if known_spend else 0.0,
             "cpl": round(spend / leads, 2) if leads else None,
             "est_profit": round(agg["est_profit"], 2) if agg["est_profit"] is not None else None,
+            "profit_per_dollar": round(agg["est_profit"] / spend, 3) if agg["est_profit"] is not None and spend else None,
+            "unestimated_spend": round(agg["unestimated_spend"], 2),
             "enough_data": leads >= min_leads,
         })
         out_rows.append(agg)
@@ -329,7 +333,10 @@ def rollup_by_format(rows: Iterable[dict], min_leads: int = 10) -> dict:
     return {
         "dimension": "format",
         "rows": out_rows,
-        "unknown": {**unknown, "spend": round(unknown["spend"], 2)},
+        "unknown": {
+            "creatives": unknown["creatives"], "spend": round(unknown["spend"], 2), "leads": unknown["leads"],
+            "names": [name for _, name in sorted(unknown["_names"], key=lambda item: (-item[0], item[1]))[:5]],
+        },
         "total_spend": round(total_spend, 2),
         "known_spend": round(known_spend, 2),
         "coverage": round(known_spend / total_spend, 4) if total_spend else 0.0,
