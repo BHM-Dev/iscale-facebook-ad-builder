@@ -116,6 +116,11 @@ def group_winner_rows(
                     "top_spend_ad_id": ad_id,
                     "campaign_id": None,
                     "campaign_name": None,
+                    # Top-spend ad's own placement, for Iterate (unlike campaign_id, not limited to single-campaign rows).
+                    "top_ad_name": None,
+                    "top_adset_id": None,
+                    "top_adset_name": None,
+                    "top_campaign_id": None,
                     "details": [],
                     "_adsets": set(),
                     "_campaigns": set(),
@@ -194,6 +199,10 @@ def group_winner_rows(
                 # Campaign the top-spend ad ran in: Relaunch preselects it instead of asking again.
                 row["campaign_id"] = local.get("campaign_id") or None
                 row["campaign_name"] = local.get("campaign_name") or None
+                row["top_ad_name"] = local.get("ad_name") or insight.get("ad_name") or None
+                row["top_adset_id"] = adset_id or None
+                row["top_adset_name"] = local.get("adset_name") or None
+                row["top_campaign_id"] = local.get("campaign_id") or None
                 row["image_url"] = (
                     (drive.get("thumbnail_url") or drive.get("image_url")) if drive else None
                 ) or local.get("thumbnail_url") or local.get("image_url") or row["image_url"]

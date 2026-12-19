@@ -296,9 +296,12 @@ export default function BatchPushModal({ items, onClose, preselectedCampaignId =
             // daily_budget from Meta is in cents — divide by 100 for dollars in the UI.
             let sourceAdset = null;
             if (preselectedAdsetId) {
+                // No "first ad set" fallback: if the source isn't in this campaign's list (archived, or the buyer
+                // switched campaigns), leave clone-from blank so validation makes them choose, rather than quietly
+                // cloning targeting and budget from an unrelated ad set.
                 sourceAdset = list.find(a => a.id === preselectedAdsetId)
                     || list.find(a => a.fb_adset_id === preselectedAdsetId)
-                    || (list.length > 0 ? list[0] : null);
+                    || null;
             }
             if (sourceAdset) {
                 // Only pre-fill budget if source ad set has a real non-zero value.
@@ -311,6 +314,9 @@ export default function BatchPushModal({ items, onClose, preselectedCampaignId =
                     cloneFromId: sourceAdset.id,
                     dailyBudget: prev.dailyBudget || budgetDollars, // don't overwrite if Joel already typed one
                 }));
+            } else if (preselectedAdsetId) {
+                // The preselected source isn't in this campaign: drop the stale id so he must choose one.
+                setNewAdset(prev => (prev.cloneFromId === preselectedAdsetId ? { ...prev, cloneFromId: '' } : prev));
             }
         } catch {
             showError('Failed to load ad sets');

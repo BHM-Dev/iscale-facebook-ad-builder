@@ -110,7 +110,19 @@ export default function WinningAds({ adAccountId, datePreset, dateFrom, dateTo }
   const iterate = row => {
     if (!row.top_spend_ad_id) return;
     track('winners_iterate', {});
-    window.open(`/batch-generate?adId=${encodeURIComponent(row.top_spend_ad_id)}`, '_blank', 'noopener,noreferrer');
+    // Same params Campaign Performance sends, so the push step preselects the winner's campaign and clones its ad set.
+    const params = new URLSearchParams({ adId: row.top_spend_ad_id });
+    if (row.top_ad_name) params.set('adName', row.top_ad_name);
+    if (row.top_adset_name) params.set('adsetName', row.top_adset_name);
+    // The push step loads campaigns for the account last used in this browser; only send placement when that is the
+    // account being viewed here, otherwise nothing would match and the buyer would see a blank, unexplained picker.
+    let pushAccount = null;
+    try { pushAccount = localStorage.getItem('fb_ad_account_id'); } catch { /* ignore */ }
+    if (!pushAccount || pushAccount === adAccountId) {
+      if (row.top_campaign_id) params.set('campaignId', row.top_campaign_id);
+      if (row.top_adset_id) params.set('adsetId', row.top_adset_id);
+    }
+    window.open(`/batch-generate?${params.toString()}`, '_blank', 'noopener,noreferrer');
   };
 
   useEffect(() => { if (groupBy === 'variable') track('winners_viewed', { group_by: 'variable' }); }, [groupBy, track]);

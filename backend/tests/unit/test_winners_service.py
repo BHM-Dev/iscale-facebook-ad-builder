@@ -260,3 +260,12 @@ def test_variables_route_hides_profit_without_pnl_permission_and_shares_validati
         with pytest.raises(HTTPException) as exc:
             call(User(True), **bad)
         assert exc.value.status_code == 400
+
+
+def test_row_carries_top_ad_placement_for_iterate_even_across_campaigns():
+    rows = group_winner_rows(*_inputs(), group_by="concept")
+    fleet = next(row for row in rows if row["label"] == "FleetMargin")
+    assert fleet["top_ad_name"] == "FUN FleetMargin"
+    assert fleet["top_adset_id"] == "set-fun"
+    assert fleet["top_adset_name"] == "WW8-FUN | FLEET AND CREW"
+    assert fleet["top_campaign_id"] == "camp-fun"
