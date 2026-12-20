@@ -49,6 +49,22 @@ def _iso(value: Any) -> str | None:
     return str(value) if value else None
 
 
+def winner_concept(creative_name: str) -> str:
+    """Concept key for a creative name.
+
+    Names with no concept word (`SNOW-LAND-01-1x1.jpg`, `JT1-REST-01-1x1.jpg`) parse down to just
+    the size token, which would pool unrelated creatives into one "1x1" concept. For those the
+    concept is the file name minus extension and size, so each legacy creative stays its own.
+    """
+    parsed = concept_from_filename(creative_name)
+    if parsed and not re.fullmatch(r"(?:(?:IMG|VID)[-_ ]?)?\d+x\d+", parsed, flags=re.IGNORECASE):
+        return parsed
+    base = re.split(r"[\\/]", str(creative_name or ""))[-1]
+    base = re.sub(r"\.[a-z0-9]+$", "", base, flags=re.IGNORECASE)
+    base = re.sub(r"[-_ ]+(?:(?:IMG|VID)[-_ ]*)?\d+x\d+$", "", base, flags=re.IGNORECASE)
+    return base or creative_name
+
+
 def group_winner_rows(
     ads: Iterable[dict],
     insights_by_adset: dict,
@@ -78,7 +94,7 @@ def group_winner_rows(
             local = local_by_id.get(ad_id, {})
             adset_id = str(local.get("adset_id") or insight_adset_id or "").strip()
             creative_name = str(local.get("creative_name") or local.get("ad_name") or insight.get("ad_name") or ad_id).strip()
-            concept = concept_from_filename(creative_name) or creative_name
+            concept = winner_concept(creative_name)
             headline = _first_text(local.get("headlines")) or "No headline"
             if group_by == "creative":
                 key, label = creative_name, creative_name

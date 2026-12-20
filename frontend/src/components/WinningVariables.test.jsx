@@ -125,13 +125,13 @@ describe('WinningVariables awareness view', () => {
     authFetch.mockResolvedValueOnce(reply(awareness));
     fireEvent.click(screen.getByRole('button', { name: 'Awareness level' }));
     const select = await screen.findByLabelText('Awareness level for SmallBizCosts');
-    authFetch.mockResolvedValueOnce(reply({ concept_key: 'smallbizcosts', level: 'unaware' }));
-    authFetch.mockResolvedValueOnce(reply(awareness));
+    authFetch.mockImplementation(async url => String(url).includes('/winners/awareness') ? reply({ concept_key: 'smallbizcosts', level: 'unaware' }) : String(url).includes('/daily-close/event') ? reply({}) : reply(awareness));
     fireEvent.change(select, { target: { value: 'unaware' } });
     await waitFor(() => expect(authFetch.mock.calls[2][0]).toContain('/winners/awareness'));
     expect(authFetch.mock.calls[2][1].method).toBe('PUT');
     expect(JSON.parse(authFetch.mock.calls[2][1].body)).toEqual({ ad_account_id: 'act_1', concept: 'SmallBizCosts', level: 'unaware' });
-    await waitFor(() => expect(authFetch.mock.calls[3][0]).toContain('dimension=awareness'));
+    await waitFor(() => expect(authFetch.mock.calls.filter(call => String(call[0]).includes('dimension=awareness')).length).toBe(2));
+    expect(authFetch.mock.calls.some(call => String(call[0]).includes('/daily-close/event'))).toBe(true);
   });
 
   it('shows a save failure without hiding the table', async () => {

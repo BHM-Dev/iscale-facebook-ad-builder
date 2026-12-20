@@ -67,6 +67,7 @@ export default function WinningVariables({ adAccountId, datePreset, dateFrom, da
     setSaveError('');
     try {
       await saveAwareness(adAccountId, concept, level);
+      authFetch(`${API_BASE}/daily-close/event`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event: 'winners_awareness_tagged', props: { level: level || 'cleared', source: 'queue' } }) }).catch(() => {});
       await load();
     } catch (failure) {
       setSaveError(failure.message);

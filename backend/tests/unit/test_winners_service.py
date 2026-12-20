@@ -340,3 +340,26 @@ def test_orphaned_tag_level_stays_in_the_queue_instead_of_vanishing():
     out = rollup_by_awareness([{"label": "a", "concept": "A", "spend": 50, "leads": 1}], {"a": "retired_level"})
     assert out["unknown"]["spend"] == 50
     assert [q["concept"] for q in out["untagged_concepts"]] == ["A"]
+
+
+def test_legacy_names_without_a_concept_word_stay_separate_concepts():
+    from app.services.winners_service import winner_concept
+    # Parsed concept would be just "1x1" for all of these: they must not pool.
+    assert winner_concept("SNOW-LAND-01-1x1.jpg") == "SNOW-LAND-01"
+    assert winner_concept("JT1-REST-01-1x1.jpg") == "JT1-REST-01"
+    assert winner_concept("JT2-ARCH-01-1x1") == "JT2-ARCH-01"
+    assert winner_concept("SNOW-LAND-01-1x1.jpg") != winner_concept("JT1-REST-01-1x1.jpg")
+    # Normal names are unchanged.
+    assert winner_concept("WW3-LIMO-SUV-02-SUVLabel-IMG-1x1.jpg") == concept_from_filename("WW3-LIMO-SUV-02-SUVLabel-IMG-1x1.jpg")
+    assert winner_concept("") == ""
+    # Placement tag left over after the prefix is stripped.
+    assert winner_concept("SNOW-LAND-01-IMG-1x1.jpg") == "SNOW-LAND-01"
+    assert winner_concept("JT2-FIT-03-VID-4x5.mp4") == "JT2-FIT-03"
+
+
+def test_awareness_tag_usage_event_is_accepted_by_the_event_endpoint():
+    import inspect
+    import app.api.v1.daily_close as daily_close
+    src = inspect.getsource(daily_close.event)
+    assert "winners_awareness_tagged" in src
+    assert "source" in daily_close._EVENT_PROPS and "level" in daily_close._EVENT_PROPS
