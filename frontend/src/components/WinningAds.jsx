@@ -3,6 +3,8 @@ import { ChevronDown, ChevronRight, ExternalLink, RefreshCw } from 'lucide-react
 import { authFetch } from '../lib/facebookApi';
 import { useToast } from '../context/ToastContext';
 import WinningVariables from './WinningVariables';
+import AwarenessSelect from './AwarenessSelect';
+import { saveAwareness } from '../lib/awarenessApi';
 
 const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1';
 const GROUPS = [['creative', 'Creative'], ['concept', 'Concept'], ['headline', 'Headline'], ['variable', 'Variable']];
@@ -38,7 +40,10 @@ export default function WinningAds({ adAccountId, datePreset, dateFrom, dateTo }
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [savingKey, setSavingKey] = useState('');
   const requestRef = useRef(0);
+  const accountRef = useRef(adAccountId);
+  useEffect(() => { accountRef.current = adAccountId; }, [adAccountId]);
 
   const effectiveRange = useMemo(() => {
     if (datePreset === 'today' || datePreset === 'yesterday') return { preset: 'last_14d', defaulted: true };
@@ -86,6 +91,23 @@ export default function WinningAds({ adAccountId, datePreset, dateFrom, dateTo }
     if (hideUnderFloor && !row.enough_data) return false;
     return true;
   }), [activeOnly, data, hideUnderFloor, niche]);
+
+  const tagAwareness = async (row, level) => {
+    setSavingKey(row.key);
+    try {
+      const savedFor = adAccountId;
+      await saveAwareness(savedFor, row.concept, level);
+      if (savedFor !== accountRef.current) return;
+      const conceptKey = String(row.concept).trim().toLowerCase();
+      // A tag belongs to the concept, so every size/version row of it changes together.
+      setData(previous => previous && { ...previous, rows: previous.rows.map(item => String(item.concept).trim().toLowerCase() === conceptKey ? { ...item, awareness: level } : item) });
+      track('winners_awareness_tagged', { level: level || 'cleared', group_by: groupBy });
+    } catch (tagError) {
+      showError(tagError.message);
+    } finally {
+      setSavingKey('');
+    }
+  };
 
   const relaunch = row => {
     if (!row.drive_file_ids?.length) return;
@@ -146,13 +168,14 @@ export default function WinningAds({ adAccountId, datePreset, dateFrom, dateTo }
     </div>
 
     {groupBy === 'variable' ? <WinningVariables adAccountId={adAccountId} datePreset={effectiveRange.preset} dateFrom={dateFrom} dateTo={dateTo} minLeads={minLeads} /> : <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white shadow-sm">
-      {error ? <div role="alert" className="p-8 text-center text-sm text-red-700">{error} <button type="button" onClick={load} className="ml-1 font-semibold underline">Retry</button></div> : loading && !data ? <div className="flex items-center justify-center gap-2 p-10 text-sm text-gray-400"><RefreshCw size={15} className="animate-spin" />Loading winning ads…</div> : !rows.length ? <div className="p-10 text-center text-sm text-gray-500">No ads match this account, range, and filter.</div> : <table className="min-w-[1180px] w-full text-left text-xs">
-        <thead className="border-b border-gray-200 bg-gray-50 text-[10px] font-semibold text-gray-500"><tr><th className="w-8 px-2 py-3" /><th className="px-3 py-3">Creative</th><th className="px-3 py-3">Niches</th><th className="px-3 py-3 text-right">Ad sets</th><th className="px-3 py-3 text-right">Spend</th><th className="px-3 py-3 text-right">Leads</th><th className="px-3 py-3 text-right">CPL</th><th className="px-3 py-3 text-right" title="leads × this niche's revenue per lead − spend">Est. profit ⓘ</th><th className="px-3 py-3 text-right">RT revenue</th><th className="px-3 py-3">Status</th><th className="px-3 py-3 text-right">Actions</th></tr></thead>
+      {error ? <div role="alert" className="p-8 text-center text-sm text-red-700">{error} <button type="button" onClick={load} className="ml-1 font-semibold underline">Retry</button></div> : loading && !data ? <div className="flex items-center justify-center gap-2 p-10 text-sm text-gray-400"><RefreshCw size={15} className="animate-spin" />Loading winning ads…</div> : !rows.length ? <div className="p-10 text-center text-sm text-gray-500">No ads match this account, range, and filter.</div> : <table className="min-w-[1280px] w-full text-left text-xs">
+        <thead className="border-b border-gray-200 bg-gray-50 text-[10px] font-semibold text-gray-500"><tr><th className="w-8 px-2 py-3" /><th className="px-3 py-3">Creative</th><th className="px-3 py-3">Niches</th><th className="px-3 py-3" title="Set by a person; applies to every size and version of the concept">Awareness</th><th className="px-3 py-3 text-right">Ad sets</th><th className="px-3 py-3 text-right">Spend</th><th className="px-3 py-3 text-right">Leads</th><th className="px-3 py-3 text-right">CPL</th><th className="px-3 py-3 text-right" title="leads × this niche's revenue per lead − spend">Est. profit ⓘ</th><th className="px-3 py-3 text-right">RT revenue</th><th className="px-3 py-3">Status</th><th className="px-3 py-3 text-right">Actions</th></tr></thead>
         <tbody className="divide-y divide-gray-100">{rows.map(row => <React.Fragment key={row.key}>
           <tr className={`${row.enough_data ? '' : 'bg-gray-50 opacity-60'} hover:bg-gray-50/80`}>
             <td className="px-2 py-3">{groupBy === 'concept' && <button type="button" onClick={() => setExpanded(previous => { const next = new Set(previous); next.has(row.key) ? next.delete(row.key) : next.add(row.key); return next; })} className="rounded p-1 text-gray-400 hover:bg-gray-100" aria-label={expanded.has(row.key) ? 'Collapse concept' : 'Expand concept'}>{expanded.has(row.key) ? <ChevronDown size={14} /> : <ChevronRight size={14} />}</button>}</td>
             <td className="max-w-sm px-3 py-3"><div className="flex items-center gap-3">{row.image_url ? <img src={row.image_url} alt="" className="h-12 w-12 shrink-0 rounded-lg border border-gray-200 object-cover" /> : <div className="h-12 w-12 shrink-0 rounded-lg border border-dashed border-gray-300 bg-gray-50" />}<div className="min-w-0"><div className="break-words"><NameCell row={row} /></div>{!row.enough_data && <div className={`mt-1 font-medium ${!row.leads && row.max_cpl != null && row.spend >= row.max_cpl ? 'text-red-600' : 'text-gray-500'}`}>{!row.leads && row.max_cpl != null && row.spend >= row.max_cpl ? 'no leads yet' : `not enough data (${row.leads} leads)`}</div>}</div></div></td>
             <td className="px-3 py-3"><div className="flex max-w-64 flex-wrap gap-1">{(row.niche_codes?.length ? row.niche_codes : row.niches).map(item => <span key={item} className="rounded-full border border-gray-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-gray-600">{item}</span>)}</div></td>
+            <td className="px-3 py-3">{groupBy === 'headline' ? <span className="text-gray-300">—</span> : <AwarenessSelect label={`Awareness level for ${row.concept}`} value={row.awareness} disabled={savingKey === row.key} onChange={level => tagAwareness(row, level)} />}</td>
             <td className="px-3 py-3 text-right tabular-nums">{row.adset_count}</td><td className="px-3 py-3 text-right tabular-nums">{money(row.spend)}</td><td className="px-3 py-3 text-right font-semibold tabular-nums">{row.leads}</td>
             <td className={`px-3 py-3 text-right font-semibold tabular-nums ${cplClass(row)}`} title={row.max_cpl == null ? 'Max CPL unavailable' : `Max CPL ${preciseMoney(row.max_cpl)}`}>{row.cpl == null ? '—' : preciseMoney(row.cpl)}</td>
             <td className={`px-3 py-3 text-right font-semibold tabular-nums ${row.est_profit == null ? 'text-gray-400' : row.est_profit >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>{money(row.est_profit)}{row.est_partial && row.est_profit != null && <div className="text-[9px] font-medium text-amber-700">partial estimate</div>}</td>
@@ -160,7 +183,7 @@ export default function WinningAds({ adAccountId, datePreset, dateFrom, dateTo }
             <td className="px-3 py-3"><span className={row.active_ad_count ? 'text-emerald-700' : 'text-gray-400'}>{row.active_ad_count} active</span></td>
             <td className="px-3 py-3"><div className="flex justify-end gap-1.5"><button type="button" disabled={!row.drive_file_ids?.length || (row.niches?.length || 0) > 1} onClick={() => relaunch(row)} title={!row.drive_file_ids?.length ? 'Not in the Drive library, so it cannot be relaunched from here' : (row.niches?.length || 0) > 1 ? `Spans ${row.niches.length} niches: switch to Creative view and relaunch one file into its own niche` : 'Open Launch Ads with this Drive creative selected'} className="rounded-lg border border-indigo-200 px-2.5 py-1.5 font-semibold text-indigo-700 hover:bg-indigo-50 disabled:cursor-not-allowed disabled:border-gray-200 disabled:text-gray-300">Relaunch</button><button type="button" disabled={!row.top_spend_ad_id} onClick={() => iterate(row)} className="inline-flex items-center gap-1 rounded-lg border border-gray-200 px-2.5 py-1.5 font-semibold text-gray-700 hover:bg-gray-50 disabled:text-gray-300">Iterate <ExternalLink size={11} /></button></div></td>
           </tr>
-          {groupBy === 'concept' && expanded.has(row.key) && <tr className="bg-indigo-50/40"><td /><td colSpan="10" className="px-4 py-3"><div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">{row.details.map(detail => <div key={detail.ad_id} className="rounded-lg border border-indigo-100 bg-white px-3 py-2"><div className="flex items-center justify-between gap-3"><span className="font-semibold text-gray-800">{detail.niche_code || detail.niche || 'Unmapped niche'}</span><span className={`font-semibold ${cplClass(detail)}`}>{detail.cpl == null ? 'No leads' : `${preciseMoney(detail.cpl)} CPL`}</span></div><div className="mt-1 truncate text-[10px] text-gray-500" title={detail.ad_name}>{detail.ad_name}</div><div className="mt-1 text-[10px] text-gray-500">{money(detail.spend)} spend · {detail.leads} leads{detail.max_cpl != null ? ` · ${preciseMoney(detail.max_cpl)} Max CPL` : ''}</div></div>)}</div></td></tr>}
+          {groupBy === 'concept' && expanded.has(row.key) && <tr className="bg-indigo-50/40"><td /><td colSpan="11" className="px-4 py-3"><div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">{row.details.map(detail => <div key={detail.ad_id} className="rounded-lg border border-indigo-100 bg-white px-3 py-2"><div className="flex items-center justify-between gap-3"><span className="font-semibold text-gray-800">{detail.niche_code || detail.niche || 'Unmapped niche'}</span><span className={`font-semibold ${cplClass(detail)}`}>{detail.cpl == null ? 'No leads' : `${preciseMoney(detail.cpl)} CPL`}</span></div><div className="mt-1 truncate text-[10px] text-gray-500" title={detail.ad_name}>{detail.ad_name}</div><div className="mt-1 text-[10px] text-gray-500">{money(detail.spend)} spend · {detail.leads} leads{detail.max_cpl != null ? ` · ${preciseMoney(detail.max_cpl)} Max CPL` : ''}</div></div>)}</div></td></tr>}
         </React.Fragment>)}</tbody>
       </table>}
     </div>}

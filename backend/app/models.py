@@ -1280,3 +1280,22 @@ class AppFeedback(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
     resolved_at = Column(DateTime(timezone=True), nullable=True)
+
+
+class CreativeAwarenessTag(Base):
+    """Awareness level (Schwartz stage) a person assigned to a creative concept.
+
+    Keyed by (ad account, casefolded concept) because one concept spans sizes, versions and
+    niches. No row means untagged; the level is never inferred.
+    """
+    __tablename__ = "creative_awareness_tags"
+    __table_args__ = (UniqueConstraint("ad_account_id", "concept_key", name="uq_awareness_account_concept"),)
+
+    id = Column(String, primary_key=True, default=generate_uuid)
+    ad_account_id = Column(String, nullable=False, index=True)
+    concept_key = Column(String, nullable=False)
+    concept_label = Column(String, nullable=True)
+    awareness_level = Column(String, nullable=False)
+    tagged_by = Column(String, nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())

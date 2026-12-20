@@ -269,3 +269,74 @@ def test_row_carries_top_ad_placement_for_iterate_even_across_campaigns():
     assert fleet["top_adset_id"] == "set-fun"
     assert fleet["top_adset_name"] == "WW8-FUN | FLEET AND CREW"
     assert fleet["top_campaign_id"] == "camp-fun"
+
+
+def test_rollup_by_awareness_uses_only_human_tags_and_queues_the_rest():
+    from app.services.winners_service import rollup_by_awareness
+    rows = [
+        {"label": "A-IMG-1x1.jpg", "concept": "RepoCosts", "spend": 100, "leads": 10, "est_profit": 50},
+        {"label": "A-IMG-4x5.jpg", "concept": "RepoCosts", "spend": 60, "leads": 4, "est_profit": -10},
+        {"label": "B.jpg", "concept": "SmallBizCosts", "spend": 300, "leads": 20, "est_profit": 120},
+        {"label": "C.jpg", "concept": "FleetMargin", "spend": 40, "leads": 1, "est_profit": None},
+    ]
+    out = rollup_by_awareness(rows, {"repocosts": "problem_aware", "bogus": "not_a_level"}, min_leads=10)
+    assert out["dimension"] == "awareness"
+    assert [r["value"] for r in out["rows"]] == ["Problem aware"]
+    problem = out["rows"][0]
+    assert problem["spend"] == 160 and problem["leads"] == 14 and problem["concepts"] == 1
+    assert out["unknown"]["creatives"] == 2 and out["unknown"]["spend"] == 340
+    assert out["coverage"] == round(160 / 500, 4)
+    # Queue: untagged concepts only, biggest spend first; a tag with an unknown level does not tag.
+    assert [q["concept"] for q in out["untagged_concepts"]] == ["SmallBizCosts", "FleetMargin"]
+    assert out["untagged_concept_count"] == 2
+    assert out["untagged_concepts"][0]["key"] == "smallbizcosts"
+
+
+def test_rollup_by_awareness_orders_levels_by_awareness_not_spend():
+    from app.services.winners_service import rollup_by_awareness
+    rows = [
+        {"label": "a", "concept": "A", "spend": 500, "leads": 5},
+        {"label": "b", "concept": "B", "spend": 100, "leads": 5},
+    ]
+    out = rollup_by_awareness(rows, {"a": "most_aware", "b": "unaware"})
+    assert [r["value"] for r in out["rows"]] == ["Unaware", "Most aware"]
+    assert out["concentration"]["value"] == "Most aware"
+
+
+def test_awareness_tag_endpoint_sets_updates_clears_and_validates(monkeypatch):
+    from fastapi import HTTPException
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from app.models import CreativeAwarenessTag
+    import app.api.v1.winners as winners_api
+
+    engine = create_engine("sqlite://")
+    CreativeAwarenessTag.__table__.create(engine)
+    db = sessionmaker(bind=engine)()
+    monkeypatch.setattr(winners_api, "_resolve_scoped_default_account", lambda user, account: account)
+    user = type("U", (), {"email": "joel@example.com"})()
+    put = lambda **kw: winners_api.set_awareness_tag(winners_api.AwarenessTagIn(**{"level": None, **kw}), db=db, current_user=user)
+
+    assert put(ad_account_id="123", concept=" RepoCosts ", level="problem_aware")["concept_key"] == "repocosts"
+    put(ad_account_id="act_123", concept="repocosts", level="most_aware")  # same account, same concept: update
+    rows = db.query(CreativeAwarenessTag).all()
+    assert len(rows) == 1 and rows[0].ad_account_id == "act_123" and rows[0].awareness_level == "most_aware"
+    assert winners_api._awareness_tags(db, "123") == {"repocosts": "most_aware"}
+    assert winners_api._awareness_tags(db, "act_999") == {}  # tags never leak across accounts
+
+    with pytest.raises(HTTPException) as bad:
+        put(ad_account_id="act_123", concept="repocosts", level="nope")
+    assert bad.value.status_code == 400
+    with pytest.raises(HTTPException):
+        put(ad_account_id="act_123", concept="   ", level="unaware")
+
+    put(ad_account_id="act_123", concept="RepoCosts", level=None)
+    assert db.query(CreativeAwarenessTag).count() == 0
+    put(ad_account_id="act_123", concept="RepoCosts", level=None)  # clearing a missing tag is a no-op
+
+
+def test_orphaned_tag_level_stays_in_the_queue_instead_of_vanishing():
+    from app.services.winners_service import rollup_by_awareness
+    out = rollup_by_awareness([{"label": "a", "concept": "A", "spend": 50, "leads": 1}], {"a": "retired_level"})
+    assert out["unknown"]["spend"] == 50
+    assert [q["concept"] for q in out["untagged_concepts"]] == ["A"]

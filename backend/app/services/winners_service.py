@@ -284,11 +284,62 @@ CONCENTRATION_THRESHOLD = 0.5
 CONCENTRATION_DROP = 0.3
 
 
-def rollup_by_format(rows: Iterable[dict], min_leads: int = 10) -> dict:
-    """Roll creative-grain winner rows up by creative format (Image / Video).
+AWARENESS_LEVELS = {
+    "unaware": "Unaware",
+    "problem_aware": "Problem aware",
+    "solution_aware": "Solution aware",
+    "product_aware": "Product aware",
+    "most_aware": "Most aware",
+}
 
-    Format comes only from the placement tag in the creative name. A creative with no tag is
-    "unknown": counted in the totals and reported as its own bucket, never spread across formats.
+
+def concept_tag_key(row: dict) -> str:
+    """Key an awareness tag is stored under: the casefolded concept (same as concept grouping)."""
+    return str(row.get("concept") or row.get("label") or "").strip().casefold()
+
+
+def rollup_by_awareness(rows: Iterable[dict], tags: dict[str, str], min_leads: int = 10, queue_size: int = 25) -> dict:
+    """Roll creative-grain rows up by the awareness level a person tagged on the concept.
+
+    A concept with no tag is "untagged": counted in the totals, never spread across levels.
+    `untagged_concepts` is the tagging queue, biggest spend first.
+    """
+    rows = list(rows)
+    result = rollup_by_dimension(
+        rows, min_leads, "awareness",
+        lambda row: AWARENESS_LEVELS.get(tags.get(concept_tag_key(row), "")),
+    )
+    order = list(AWARENESS_LEVELS.values())
+    result["rows"].sort(key=lambda r: (order.index(r["value"]), ))
+    queue: dict[str, dict] = {}
+    for row in rows:
+        key = concept_tag_key(row)
+        if not key or tags.get(key) in AWARENESS_LEVELS:
+            continue
+        item = queue.setdefault(key, {"key": key, "concept": str(row.get("concept") or row.get("label")), "spend": 0.0, "leads": 0})
+        item["spend"] += _number(row.get("spend"))
+        item["leads"] += int(_number(row.get("leads")))
+    ranked = sorted(queue.values(), key=lambda item: (-item["spend"], item["concept"]))
+    result["untagged_concepts"] = [{**item, "spend": round(item["spend"], 2)} for item in ranked[:queue_size]]
+    result["untagged_concept_count"] = len(ranked)
+    return result
+
+
+def rollup_by_format(rows: Iterable[dict], min_leads: int = 10) -> dict:
+    """Roll creative-grain winner rows up by creative format (Image / Video)."""
+    return rollup_by_dimension(
+        rows, min_leads, "format",
+        lambda row: format_from_filename(row.get("label") or row.get("key")),
+    )
+
+
+def rollup_by_dimension(rows: Iterable[dict], min_leads: int, dimension: str, value_fn) -> dict:
+    """Roll creative-grain winner rows up by one variable.
+
+    `value_fn(row)` returns the row's value for the variable, or None when unknown.
+
+    A creative with no value is "unknown": counted in the totals and reported as its own bucket,
+    never spread across values.
     Profit uses the rows' own estimate (leads x niche revenue per lead - spend), so a format with
     no revenue-per-lead data shows no profit rather than a made-up one.
     """
@@ -297,7 +348,7 @@ def rollup_by_format(rows: Iterable[dict], min_leads: int = 10) -> dict:
     for row in rows:
         spend = _number(row.get("spend"))
         leads = int(_number(row.get("leads")))
-        fmt = format_from_filename(row.get("label") or row.get("key"))
+        fmt = value_fn(row)
         if fmt is None:
             unknown["creatives"] += 1
             unknown["spend"] += spend
@@ -352,7 +403,7 @@ def rollup_by_format(rows: Iterable[dict], min_leads: int = 10) -> dict:
             "drop": CONCENTRATION_DROP,
         }
     return {
-        "dimension": "format",
+        "dimension": dimension,
         "rows": out_rows,
         "unknown": {
             "creatives": unknown["creatives"], "spend": round(unknown["spend"], 2), "leads": unknown["leads"],

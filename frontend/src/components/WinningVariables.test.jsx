@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import WinningVariables from './WinningVariables';
 
@@ -93,5 +93,57 @@ describe('WinningVariables', () => {
     authFetch.mockResolvedValueOnce(reply(base));
     screen.getByText('Retry').click();
     await waitFor(() => expect(screen.getByRole('cell', { name: /^Image/ })).toBeInTheDocument());
+  });
+});
+
+describe('WinningVariables awareness view', () => {
+  beforeEach(() => authFetch.mockReset());
+  const awareness = {
+    ...base, dimension: 'awareness', total_spend: 1000, known_spend: 400, coverage: 0.4, concentration: null,
+    unknown: { creatives: 2, spend: 600, leads: 9, names: [] },
+    rows: [{ value: 'Problem aware', creatives: 2, concepts: 1, spend: 400, share: 1, leads: 20, cpl: 20, est_profit: 100, est_partial: false, enough_data: true }],
+    untagged_concepts: [{ key: 'smallbizcosts', concept: 'SmallBizCosts', spend: 600, leads: 9 }], untagged_concept_count: 1,
+  };
+
+  it('requests the awareness dimension and lists untagged concepts to tag', async () => {
+    authFetch.mockResolvedValueOnce(reply(base));
+    render(<WinningVariables {...props} />);
+    await screen.findByRole('cell', { name: /^Image/ });
+    authFetch.mockResolvedValueOnce(reply(awareness));
+    fireEvent.click(screen.getByRole('button', { name: 'Awareness level' }));
+    expect(await screen.findByText(/40.0% of spend has an awareness tag/)).toBeInTheDocument();
+    expect(authFetch.mock.calls[1][0]).toContain('dimension=awareness');
+    expect(screen.getByRole('cell', { name: 'Problem aware' })).toBeInTheDocument();
+    expect(screen.getByRole('cell', { name: 'Untagged' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Awareness level for SmallBizCosts')).toBeInTheDocument();
+  });
+
+  it('saves a tag with a PUT and reloads the rollup', async () => {
+    authFetch.mockResolvedValueOnce(reply(base));
+    render(<WinningVariables {...props} />);
+    await screen.findByRole('cell', { name: /^Image/ });
+    authFetch.mockResolvedValueOnce(reply(awareness));
+    fireEvent.click(screen.getByRole('button', { name: 'Awareness level' }));
+    const select = await screen.findByLabelText('Awareness level for SmallBizCosts');
+    authFetch.mockResolvedValueOnce(reply({ concept_key: 'smallbizcosts', level: 'unaware' }));
+    authFetch.mockResolvedValueOnce(reply(awareness));
+    fireEvent.change(select, { target: { value: 'unaware' } });
+    await waitFor(() => expect(authFetch.mock.calls[2][0]).toContain('/winners/awareness'));
+    expect(authFetch.mock.calls[2][1].method).toBe('PUT');
+    expect(JSON.parse(authFetch.mock.calls[2][1].body)).toEqual({ ad_account_id: 'act_1', concept: 'SmallBizCosts', level: 'unaware' });
+    await waitFor(() => expect(authFetch.mock.calls[3][0]).toContain('dimension=awareness'));
+  });
+
+  it('shows a save failure without hiding the table', async () => {
+    authFetch.mockResolvedValueOnce(reply(base));
+    render(<WinningVariables {...props} />);
+    await screen.findByRole('cell', { name: /^Image/ });
+    authFetch.mockResolvedValueOnce(reply(awareness));
+    fireEvent.click(screen.getByRole('button', { name: 'Awareness level' }));
+    const select = await screen.findByLabelText('Awareness level for SmallBizCosts');
+    authFetch.mockResolvedValueOnce(reply({ detail: 'Select an ad account.' }, 400));
+    fireEvent.change(select, { target: { value: 'unaware' } });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Select an ad account.');
+    expect(screen.getByRole('cell', { name: 'Problem aware' })).toBeInTheDocument();
   });
 });
