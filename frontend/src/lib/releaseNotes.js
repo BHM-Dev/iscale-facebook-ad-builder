@@ -5,6 +5,13 @@
 // something they do day to day.
 export const RELEASE_NOTES = [
     {
+        id: 21,
+        date: '2026-12-22',
+        path: '/facebook-campaigns',
+        title: 'Launch summary names ads Meta created but we didn\'t save',
+        body: 'If a launch partly fails, the summary now also lists any ad that was created in Meta but didn\'t save in the Ad Builder, with its Ad ID and ad set ID. It may already be live, so check its status in Ads Manager, and don\'t launch it twice.',
+    },
+    {
         id: 20,
         date: '2026-12-22',
         path: '/auto-pause-rules',

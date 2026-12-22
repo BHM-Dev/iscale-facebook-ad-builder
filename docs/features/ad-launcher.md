@@ -37,11 +37,16 @@ tools remain available as secondary options for teams that need to create new as
 ## Open items
 - Re-check status at click time (check runs on open + quiet focus refresh only).
 - "Create ads paused" toggle when parents are ACTIVE — **not building it for now (2026-10-25).** Slack history shows Abel never asks for paused-by-default; he schedules launches to go live at midnight PT (start time on the ad set, "so they get a full day of testing"). The launcher now shows that schedule on Review instead (see Changelog). Steve approved that direction; Abel was asked in a DM and has not replied. Revisit only if someone asks for create-paused.
-- Partial-failure box should also list created-but-unsaved ads and failed ad names.
-- Component tests for blocked-card keyboard, partial-failure panel, hard-block vs acknowledge flow.
+- Component tests for blocked-card keyboard, hard-block vs acknowledge flow (the partial-failure rows are unit-tested in `launchOutcomeRows.test.js`; the panel's render is not).
 - Codex working brief: [`CODEX_BRIEF_launcher-ux.md`](../../CODEX_BRIEF_launcher-ux.md).
 
 ## Changelog (newest first)
+- 2026-12-22 The partial-failure box now names ads **created in Meta but not saved here** (the local record failed
+  after Meta created the ad), with its Ad ID and the ad set ID it was actually sent to (recorded at launch time), and says it may be live: check its status, pause it if unwanted, don't launch it again. Unknown rows also carry the ad set ID. Before, those ads only
+  appeared in the red error list and as a row badge; the summary box skipped them. Row bucketing moved to
+  `lib/launchOutcomeRows.js` (each ad in exactly one bucket: created / created-not-saved / unknown / failed, plus
+  not-attempted and unlisted counts; a failed row is listed once). *Unit-tested (5 cases); not exercised live (a
+  real failure can't be forced safely on Meta).*
 - 2026-11-30 Partial launches list **failed ads by name** with Meta's reason. A batch where some ads failed
   cleanly while the loop finished (no throttle, no uncertain write) never set the launch summary, so the panel and
   the per-row Created / Failed / Not attempted badges did not appear — only raw error lines. It now records the same
