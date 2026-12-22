@@ -5,6 +5,14 @@
 // something they do day to day.
 export const RELEASE_NOTES = [
     {
+        id: 19,
+        date: '2026-12-22',
+        path: '/auto-pause-rules',
+        hint: true,
+        title: 'Rules can watch today\'s spend, and take decimals',
+        body: 'When you add or edit a rule, pick "Judge on": Today so far, Last 3 days or Last 7 days. Last 7 days is still the default; it doesn\'t see today, so a blowup this morning isn\'t caught until tomorrow. Thresholds now take decimals, like ROAS 1.5 or CTR 0.5.',
+    },
+    {
         id: 18,
         date: '2026-12-02',
         path: '/auto-pause-rules',

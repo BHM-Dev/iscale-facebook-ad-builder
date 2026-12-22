@@ -19,6 +19,7 @@ POST   /api/v1/auto-pause/check                  — evaluate all active rules n
 """
 
 import logging
+import math
 import time
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
@@ -113,7 +114,7 @@ class RuleCreate(BaseModel):
     ad_name: Optional[str] = None
     metric: str = 'cpl'                    # 'cpl' | 'cpa' | 'ctr'
     operator: str = 'greater_than'         # 'greater_than' | 'less_than'
-    threshold: int                         # e.g. 50 for $50 CPL
+    threshold: float                       # e.g. 50 for $50 CPL, 1.5 for ROAS 1.5x
     min_spend: int = 20                    # minimum $ spent before rule fires
     action: str = 'pause'                  # 'pause' | 'notify' | 'increase_budget' | 'decrease_budget' | 'duplicate' | 'increase_bid' | 'decrease_bid'
     budget_adjust_pct: Optional[int] = None  # required for budget/bid actions, e.g. 20 = 20%
@@ -129,6 +130,8 @@ class RuleCreate(BaseModel):
     window_start_hour: Optional[int] = None
     window_end_hour: Optional[int] = None
     window_days: Optional[List[int]] = None
+    # Insights window the rule is judged on: 'today' | 'last_3d' | 'last_7d'. Omitted = last_7d.
+    lookback: Optional[str] = None
     ad_account_id: Optional[str] = None   # passed through to Meta API
 
 class BulkRuleCreate(BaseModel):
@@ -142,7 +145,7 @@ class BulkRuleCreate(BaseModel):
     ad_name: Optional[str] = None
     metric: str = 'cpl'
     operator: str = 'greater_than'
-    threshold: int
+    threshold: float
     min_spend: int = 20
     action: str = 'pause'
     budget_adjust_pct: Optional[int] = None
@@ -154,14 +157,16 @@ class BulkRuleCreate(BaseModel):
     window_start_hour: Optional[int] = None
     window_end_hour: Optional[int] = None
     window_days: Optional[List[int]] = None
+    lookback: Optional[str] = None
 
 class RulePatch(BaseModel):
     is_active: Optional[bool] = None
     metric: Optional[str] = None
     operator: Optional[str] = None
-    threshold: Optional[int] = None
+    threshold: Optional[float] = None
     min_spend: Optional[int] = None
     action: Optional[str] = None
+    lookback: Optional[str] = None
     budget_adjust_pct: Optional[int] = None
     duplicate_all_ads: Optional[bool] = None
     duplicate_name_suffix: Optional[str] = None
@@ -178,6 +183,36 @@ class RulePatch(BaseModel):
 
 
 WEEKDAY_LABELS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+
+# Meta insights date presets a rule can be judged on. last_3d/last_7d exclude today (Meta's
+# definition); 'today' is the only one that sees a same-day blowup.
+LOOKBACKS = ('today', 'last_3d', 'last_7d')
+DEFAULT_LOOKBACK = 'last_7d'
+LOOKBACK_LABELS = {'today': 'today', 'last_3d': 'last 3 days', 'last_7d': 'last 7 days'}
+
+
+def _normalize_lookback(value: Optional[str]) -> Optional[str]:
+    """Validate a rule lookback; returns what is stored (None for the default last_7d)."""
+    if value is None or value == DEFAULT_LOOKBACK:
+        return None
+    if value not in LOOKBACKS:
+        raise HTTPException(400, f"lookback must be one of {', '.join(LOOKBACKS)}")
+    return value
+
+
+def _rule_lookback(rule) -> str:
+    return getattr(rule, 'lookback', None) or DEFAULT_LOOKBACK
+
+
+def _fmt_threshold(metric: str, value) -> str:
+    """Human form of a rule number: $50 / $12.50 for money, 1.5x for ROAS, 0.5% for CTR."""
+    v = float(value)
+    num = f"{v:.2f}".rstrip('0').rstrip('.') if v != int(v) else str(int(v))
+    if metric == 'roas':
+        return f"{num}x"
+    if metric == 'ctr':
+        return f"{num}%"
+    return f"${num}"
 
 
 def _normalize_window(start: Optional[int], end: Optional[int], days: Optional[List[int]]):
@@ -337,6 +372,7 @@ def list_rules(
             "window_start_hour": r.window_start_hour,
             "window_end_hour": r.window_end_hour,
             "window_days": _window_days_list(r),
+            "lookback": _rule_lookback(r),
             "is_active": r.is_active,
             "created_at": r.created_at,
             "last_checked_at": r.last_checked_at,
@@ -379,9 +415,11 @@ def _target_confirmed_gone(svc, scope, fb_adset_id) -> bool:
 _MAX_THRESHOLD = {'cpl': 10000, 'cpa': 10000, 'ctr': 100, 'roas': 20}
 
 
-def _validate_rule_numbers(metric: str, threshold: int, min_spend: int, action: str) -> None:
-    if threshold is None or threshold <= 0:
+def _validate_rule_numbers(metric: str, threshold: float, min_spend: int, action: str) -> None:
+    if threshold is None or not math.isfinite(threshold) or threshold <= 0:
         raise HTTPException(400, "threshold must be greater than 0")
+    if abs(round(threshold * 100) - threshold * 100) > 1e-6:
+        raise HTTPException(400, "threshold can have at most 2 decimal places")
     cap = _MAX_THRESHOLD.get(metric)
     if cap is not None and threshold > cap:
         raise HTTPException(400, f"threshold {threshold} is outside the sensible range for {metric} (max {cap})")
@@ -403,6 +441,7 @@ def create_rule(
     if body.scope == 'ad' and not body.fb_ad_id:
         raise HTTPException(400, "fb_ad_id is required for ad-scoped rules")
     w_start, w_end, w_days = _normalize_window(body.window_start_hour, body.window_end_hour, body.window_days)
+    lookback = _normalize_lookback(body.lookback)
 
     # Verify adset exists
     adset = db.query(FacebookAdSet).filter(FacebookAdSet.id == body.adset_id).first()
@@ -430,6 +469,7 @@ def create_rule(
         window_start_hour=w_start,
         window_end_hour=w_end,
         window_days=w_days,
+        lookback=lookback,
         is_active=True,
     )
     db.add(rule)
@@ -456,6 +496,7 @@ def create_rules_bulk(
     if body.scope == 'ad':
         raise HTTPException(400, "bulk creation is only supported for ad-set-scoped rules")
     w_start, w_end, w_days = _normalize_window(body.window_start_hour, body.window_end_hour, body.window_days)
+    lookback = _normalize_lookback(body.lookback)
 
     adsets = db.query(FacebookAdSet).filter(FacebookAdSet.id.in_(body.adset_ids)).all()
     found_ids = {a.id for a in adsets}
@@ -485,6 +526,7 @@ def create_rules_bulk(
             window_start_hour=w_start,
             window_end_hour=w_end,
             window_days=w_days,
+            lookback=lookback,
             is_active=True,
         )
         db.add(rule)
@@ -628,6 +670,9 @@ def update_rule(
         end = body.window_end_hour if "window_end_hour" in window_sent else rule.window_end_hour
         days = body.window_days if "window_days" in window_sent else _window_days_list(rule)
         rule.window_start_hour, rule.window_end_hour, rule.window_days = _normalize_window(start, end, days)
+    if "lookback" in body.model_fields_set:
+        # Explicit null resets to the default (last 7 days).
+        rule.lookback = _normalize_lookback(body.lookback)
     db.commit()
     return {"message": "Rule updated"}
 
@@ -1312,33 +1357,31 @@ def _run_check(db: Session, ad_account_id: Optional[str] = None) -> dict:
     # results" and never actually evaluated, every 30 minutes, forever
     # (audit finding 2026-08-21). Fetch bulk insights once per DISTINCT
     # account represented among the active rules instead of once total.
-    if ad_account_id:
-        target_accounts = [ad_account_id]
-    else:
-        target_accounts = sorted({
-            rule.adset.fb_account_id
-            for rule in rules
-            if rule.adset and rule.adset.fb_account_id
-        })
-        if any(rule.adset and not rule.adset.fb_account_id for rule in rules):
-            # A rule whose adset has no recorded account can't be resolved to
-            # a specific one — fall back to the service's configured default
-            # account rather than silently dropping it.
-            target_accounts.append(None)
-        if not target_accounts:
-            target_accounts = [None]
+    #
+    # Each rule is judged on its own lookback (today / last 3 days / last 7 days), so the
+    # fetches are keyed by (account, lookback): one bulk call per pair actually in use.
+    def _rule_account(rule):
+        return ad_account_id if ad_account_id else (rule.adset.fb_account_id or None)
 
-    bulk_insights = {}
-    bulk_ads_insights = {}
-    failed_accounts = set()
+    target_keys = sorted(
+        {(_rule_account(rule), _rule_lookback(rule)) for rule in rules if rule.adset and rule.adset.fb_adset_id},
+        key=lambda k: (k[0] or '', k[1]),
+    )
+    if not target_keys:
+        target_keys = [(ad_account_id, DEFAULT_LOOKBACK)]
+
+    bulk_insights = {}       # (account, lookback) -> {fb_adset_id: insights}
+    bulk_ads_insights = {}   # (account, lookback) -> {fb_adset_id: [ad insights]}
+    failed_accounts = set()  # (account, lookback) pairs whose bulk ad set fetch failed
     failed_ads_accounts = set()
-    for account in target_accounts:
+    for account, lookback in target_keys:
         try:
             # refresh: pause/budget decisions always read Meta now (the result still warms the shared cache).
-            bulk_insights.update(svc.get_account_insights_bulk(ad_account_id=account, refresh=True))
+            bulk_insights[(account, lookback)] = svc.get_account_insights_bulk(
+                ad_account_id=account, date_preset=lookback, refresh=True)
         except Exception as e:
-            logger.error("Bulk insights fetch failed for account %s: %s", account or "(default)", e)
-            failed_accounts.add(account)
+            logger.error("Bulk insights fetch failed for account %s (%s): %s", account or "(default)", lookback, e)
+            failed_accounts.add((account, lookback))
     # `rules` is already filtered to `ad_account_id`'s own rules when that param
     # is given (see rules_query above), so checking it directly here — rather
     # than unconditionally using [ad_account_id] — is enough to tell whether
@@ -1347,27 +1390,21 @@ def _run_check(db: Session, ad_account_id: Optional[str] = None) -> dict:
     # per-account check regardless, which is exactly the kind of avoidable API
     # volume that caused the 09-13 Marketing API Access Tier rejection
     # (project_adbuilder_meta_app_review_rejection) — pre-push review, MEDIUM.
-    has_ad_scoped_rule = any((rule.scope or 'adset') == 'ad' for rule in rules)
-    ad_rule_accounts = (
-        sorted({
-            rule.adset.fb_account_id
-            for rule in rules
-            if (rule.scope or 'adset') == 'ad' and rule.adset and rule.adset.fb_account_id
-        }) if not ad_account_id
-        else ([ad_account_id] if has_ad_scoped_rule else [])
+    ad_rule_keys = sorted(
+        {(_rule_account(rule), _rule_lookback(rule)) for rule in rules
+         if (rule.scope or 'adset') == 'ad' and rule.adset},
+        key=lambda k: (k[0] or '', k[1]),
     )
-    if has_ad_scoped_rule and any((rule.scope or 'adset') == 'ad' and rule.adset and not rule.adset.fb_account_id for rule in rules):
-        ad_rule_accounts.append(None)
-    if ad_rule_accounts:
-        for account in ad_rule_accounts:
-            try:
-                bulk_ads_insights.update(svc.get_account_ads_insights_bulk(ad_account_id=account))
-            except Exception as e:
-                logger.error("Bulk ad insights fetch failed for account %s: %s", account or "(default)", e)
-                failed_ads_accounts.add(account)
+    for account, lookback in ad_rule_keys:
+        try:
+            bulk_ads_insights[(account, lookback)] = svc.get_account_ads_insights_bulk(
+                ad_account_id=account, date_preset=lookback)
+        except Exception as e:
+            logger.error("Bulk ad insights fetch failed for account %s (%s): %s", account or "(default)", lookback, e)
+            failed_ads_accounts.add((account, lookback))
 
-    for acct in sorted(failed_accounts | failed_ads_accounts, key=lambda a: a or ''):
-        errors.append({"error": f"Meta insights fetch failed for account {acct or '(default)'} — falling back to per-ad-set reads where possible; ad-scoped rules on it were skipped this cycle"})
+    for acct, lookback in sorted(failed_accounts | failed_ads_accounts, key=lambda k: (k[0] or '', k[1])):
+        errors.append({"error": f"Meta insights fetch failed for account {acct or '(default)'} ({LOOKBACK_LABELS[lookback]}) — falling back to per-ad-set reads where possible; ad-scoped rules on it were skipped this cycle"})
 
     # Time windows are in each ad account's own timezone. Only accounts with a windowed rule pay for the
     # (cached) lookup; if it fails, those rules are skipped this cycle rather than acting at the wrong hour.
@@ -1418,22 +1455,23 @@ def _run_check(db: Session, ad_account_id: Optional[str] = None) -> dict:
             skipped.append({"rule_id": rule.id, "adset": adset.name, "reason": "already paused"})
             continue
 
-        rule_account = adset.fb_account_id or None
+        rule_lookback = _rule_lookback(rule)
+        fetch_key = (_rule_account(rule), rule_lookback)
         try:
             if rule_scope == 'ad':
-                ad_matches = bulk_ads_insights.get(adset.fb_adset_id, [])
+                ad_matches = bulk_ads_insights.get(fetch_key, {}).get(adset.fb_adset_id, [])
                 insights = next((item for item in ad_matches if item.get('ad_id') == rule.fb_ad_id), None)
                 if insights is None:
-                    reason = "ad insights unavailable" if rule_account in failed_ads_accounts else "ad not in bulk results"
+                    reason = "ad insights unavailable" if fetch_key in failed_ads_accounts else "ad not in bulk results"
                     skipped.append({"rule_id": rule.id, "adset": adset.name, "ad": rule.ad_name or rule.fb_ad_id, "reason": reason})
                     continue
             else:
-                insights = bulk_insights.get(adset.fb_adset_id)
+                insights = bulk_insights.get(fetch_key, {}).get(adset.fb_adset_id)
             if insights is None:
-                if rule_account in failed_accounts:
+                if fetch_key in failed_accounts:
                     # That account's bulk fetch failed outright — fall back to
                     # a live per-adset call rather than skipping the rule.
-                    insights = svc.get_adset_insights(adset.fb_adset_id)
+                    insights = svc.get_adset_insights(adset.fb_adset_id, date_preset=rule_lookback)
                 else:
                     skipped.append({"rule_id": rule.id, "adset": adset.name, "reason": "not in bulk results"})
                     continue
@@ -1462,6 +1500,8 @@ def _run_check(db: Session, ad_account_id: Optional[str] = None) -> dict:
             metric_value is None and rule.metric == 'cpl' and rule.operator == 'greater_than'
             and insights.get('leads') == 0 and not insights.get('roas')
             and spend >= 2 * rule.threshold
+            # Not on 'today': same-day leads can report hours late, so zero leads so far isn't proof.
+            and _rule_lookback(rule) != 'today'
         ):
             # Spend at 2x the CPL threshold with zero leads (and no purchase/ROAS signal, so a
             # converting purchase ad set isn't caught, and a margin over attribution lag) is the worst
@@ -1481,9 +1521,9 @@ def _run_check(db: Session, ad_account_id: Optional[str] = None) -> dict:
         if breached:
             op_label = '>' if rule.operator == 'greater_than' else '<'
             reason = (
-                f"{rule.metric.upper()} ${metric_value:.2f} "
-                f"{op_label} threshold ${rule.threshold} "
-                f"(spend ${spend:.2f})"
+                f"{rule.metric.upper()} {_fmt_threshold(rule.metric, metric_value)} "
+                f"{op_label} threshold {_fmt_threshold(rule.metric, rule.threshold)} "
+                f"(spend ${spend:.2f}, {LOOKBACK_LABELS[_rule_lookback(rule)]})"
             )
 
             def _log(result: str, detail: Optional[str] = None):

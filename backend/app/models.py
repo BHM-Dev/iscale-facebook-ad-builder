@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Integer, ForeignKey, DateTime, Text, JSON, Table, Boolean, Numeric, Date, UniqueConstraint, Index
+from sqlalchemy import Column, String, Integer, ForeignKey, DateTime, Text, JSON, Table, Boolean, Numeric, Float, Date, UniqueConstraint, Index
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from app.database import Base
@@ -315,7 +315,8 @@ class AutoPauseRule(Base):
     metric = Column(String, nullable=False)
     # operator: 'greater_than' | 'less_than'
     operator = Column(String, nullable=False, default='greater_than')
-    threshold = Column(Integer, nullable=False)          # e.g. 50 = $50 CPL
+    # Float since migration h9c0d1e2f3a4 so ROAS 1.5 / CTR 0.5 are expressible (was Integer).
+    threshold = Column(Float, nullable=False)            # e.g. 50 = $50 CPL
     min_spend = Column(Integer, nullable=False, default=20)  # minimum $ spend before rule fires
     # action: 'pause' | 'notify' | 'increase_budget' | 'decrease_budget' | 'duplicate' |
     # 'increase_bid' | 'decrease_bid'. Default 'pause' matches every row created before this
@@ -344,6 +345,10 @@ class AutoPauseRule(Base):
     window_start_hour = Column(Integer, nullable=True)
     window_end_hour = Column(Integer, nullable=True)
     window_days = Column(String, nullable=True)
+    # Insights lookback the rule is judged on: 'today' | 'last_3d' | 'last_7d' (Meta date
+    # presets; last_3d/last_7d exclude today). NULL = 'last_7d', every pre-existing rule's
+    # behavior (migration h9c0d1e2f3a4).
+    lookback = Column(String, nullable=True)
     is_active = Column(Boolean, default=True, index=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     last_checked_at = Column(DateTime(timezone=True), nullable=True)
@@ -371,7 +376,7 @@ class AutoPauseRuleLog(Base):
     action = Column(String, nullable=False)
     metric = Column(String, nullable=False)
     metric_value = Column(Numeric(precision=10, scale=2), nullable=True)
-    threshold = Column(Integer, nullable=False)
+    threshold = Column(Numeric(precision=10, scale=2), nullable=False)  # was Integer before h9c0d1e2f3a4
     spend = Column(Numeric(precision=10, scale=2), nullable=True)
     # result: 'success' | 'error'
     result = Column(String, nullable=False)

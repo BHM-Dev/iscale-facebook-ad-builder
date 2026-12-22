@@ -30,8 +30,10 @@ describe('page hints', () => {
     });
     it('respects dismissals, the 21-day window and other pages', () => {
         expect(hintForPath('/auto-pause-rules', [18], local('2026-12-02'))).toBeNull();
-        expect(hintForPath('/auto-pause-rules', [], local('2026-12-23'))?.id).toBe(18);
-        expect(hintForPath('/auto-pause-rules', [], local('2026-12-24'))).toBeNull();
+        // 19 (same page, newer) takes precedence once it's out; dismiss it to see 18's own 21-day expiry.
+        expect(hintForPath('/auto-pause-rules', [], local('2026-12-23'))?.id).toBe(19);
+        expect(hintForPath('/auto-pause-rules', [19], local('2026-12-23'))?.id).toBe(18);
+        expect(hintForPath('/auto-pause-rules', [19], local('2026-12-24'))).toBeNull();
         expect(hintForPath('/auto-pause-rules', [], local('2026-12-01'))).toBeNull();
         expect(hintForPath('/pnl', [], local('2026-12-02'))).toBeNull();
     });

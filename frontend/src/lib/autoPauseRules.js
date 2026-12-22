@@ -7,8 +7,9 @@ export const validateRuleNumbers = ({ metric, threshold, min_spend, action, budg
   const value = Number(threshold);
   const spend = Number(min_spend);
   const cap = RULE_CAPS[metric] || 10000;
-  // The server stores threshold and min_spend as integers, so a decimal would come back as a 422.
-  if (threshold === '' || threshold == null || !Number.isInteger(value) || value <= 0 || value > cap) return `Threshold must be a whole number from 1 to ${cap}.`;
+  // Threshold may be a decimal (ROAS 1.5, CTR 0.5) up to 2 places; min_spend stays whole dollars (integer on the server).
+  if (threshold === '' || threshold == null || !Number.isFinite(value) || value <= 0 || value > cap) return `Threshold must be a number above 0 and at most ${cap}.`;
+  if (Math.abs(Math.round(value * 100) - value * 100) > 1e-6) return 'Threshold can have at most 2 decimal places.';
   if (min_spend === '' || min_spend == null) return action === 'notify' ? null : 'Minimum spend must be at least $1 for this action.';
   if (!Number.isInteger(spend) || spend < 0) return 'Minimum spend must be a whole number of dollars.';
   if (spend < 1 && action !== 'notify') return 'Minimum spend must be at least $1 for this action.';
@@ -19,9 +20,18 @@ export const validateRuleNumbers = ({ metric, threshold, min_spend, action, budg
   return null;
 };
 
-// Form inputs hold strings; the API wants integers. An empty notify min_spend becomes 0.
+// Form inputs hold strings; the API wants numbers. An empty notify min_spend becomes 0.
 export const ruleNumbersForPayload = ({ threshold, min_spend, budget_adjust_pct }, sendPercent) => ({
   threshold: Number(threshold),
   min_spend: min_spend === '' || min_spend == null ? 0 : Number(min_spend),
   budget_adjust_pct: sendPercent ? Number(budget_adjust_pct) : null,
 });
+
+// Which insights window a rule is judged on. Meta's last_3d/last_7d exclude today.
+export const LOOKBACK_OPTIONS = [
+  { value: 'today', label: 'Today so far', short: 'today' },
+  { value: 'last_3d', label: 'Last 3 days (not today)', short: 'last 3 days' },
+  { value: 'last_7d', label: 'Last 7 days (not today)', short: 'last 7 days' },
+];
+export const DEFAULT_LOOKBACK = 'last_7d';
+export const lookbackShort = (value) => (LOOKBACK_OPTIONS.find(o => o.value === value) || LOOKBACK_OPTIONS[2]).short;

@@ -3,7 +3,7 @@ import { PauseCircle, PlayCircle, Trash2, Plus, RefreshCw, AlertTriangle, CheckC
 import { useToast } from '../context/ToastContext';
 import { useCampaign } from '../context/CampaignContext';
 import { authFetch } from '../lib/facebookApi';
-import { parseApiError, validateRuleNumbers, ruleNumbersForPayload, RULE_WARN_ABOVE } from '../lib/autoPauseRules';
+import { parseApiError, validateRuleNumbers, ruleNumbersForPayload, RULE_WARN_ABOVE, LOOKBACK_OPTIONS, DEFAULT_LOOKBACK, lookbackShort } from '../lib/autoPauseRules';
 
 const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1';
 
@@ -116,6 +116,21 @@ function windowSummary(rule) {
   return parts.join(' · ');
 }
 
+function LookbackField({ form, setForm }) {
+  return (
+    <Field label="Judge on">
+      <select className="input-base" value={form.lookback} onChange={e => setForm({ ...form, lookback: e.target.value })} aria-label="Data the rule is judged on">
+        {LOOKBACK_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+      </select>
+      <p className="text-xs text-gray-500 mt-1">
+        {form.lookback === 'today'
+          ? 'Catches a same-day blowup, but leads can show up hours late. Keep a real minimum spend.'
+          : "Steadier, but doesn't see today's spend at all. A blowup this morning isn't caught until tomorrow."}
+      </p>
+    </Field>
+  );
+}
+
 function TimeWindowField({ form, setForm }) {
   const set = (patch) => setForm({ ...form, ...patch });
   const toggleDay = (d) => set({ window_days: form.window_days.includes(d) ? form.window_days.filter(x => x !== d) : [...form.window_days, d] });
@@ -176,6 +191,7 @@ function AddRuleModal({ adsets, ads, adsetsError, adsError, onClose, onCreated, 
     duplicate_append_number: false,
     duplicate_pause_original: false,
     duplicate_repeat: false,
+    lookback: DEFAULT_LOOKBACK,
     ...windowFormFromRule(),
   });
   const [saving, setSaving] = useState(false);
@@ -292,6 +308,7 @@ function AddRuleModal({ adsets, ads, adsetsError, adsError, onClose, onCreated, 
             duplicate_repeat: form.duplicate_repeat,
           } : {}),
           ...windowPayload(form),
+          lookback: form.lookback,
         }),
       });
       if (!res.ok) {
@@ -327,7 +344,9 @@ function AddRuleModal({ adsets, ads, adsetsError, adsError, onClose, onCreated, 
     const implausibleThreshold = Number(form.threshold) > warnAbove;
     const decreaseTooLarge = form.action.startsWith('decrease_') && Number(form.budget_adjust_pct) > 90;
     const metricValue = (target) => Number(target?.[form.metric] ?? target?.metrics?.[form.metric] ?? target?.insights?.[form.metric]);
-    const alreadyBreaching = selectedTargets.filter(target => {
+    // The loaded rows are last-7-day numbers, so they can only say anything about a last_7d rule.
+    const loadedMatchesLookback = form.lookback === DEFAULT_LOOKBACK;
+    const alreadyBreaching = !loadedMatchesLookback ? [] : selectedTargets.filter(target => {
       const value = metricValue(target);
       return Number.isFinite(value) && (form.operator === 'greater_than' ? value > Number(form.threshold) : value < Number(form.threshold));
     });
@@ -391,9 +410,10 @@ function AddRuleModal({ adsets, ads, adsetsError, adsError, onClose, onCreated, 
 
           {implausibleThreshold && <div role="alert" className="bg-amber-50 border border-amber-300 rounded-lg px-3 py-2 text-xs text-amber-900 mb-3">This threshold is unusually high for {METRIC_LABELS[form.metric]} ({METRIC_UNITS[form.metric] === '$' ? `$${warnAbove}` : `${warnAbove}${METRIC_UNITS[form.metric]}`}). Review it carefully before creating the rule.</div>}
           {decreaseTooLarge && <div role="alert" className="bg-amber-50 border border-amber-300 rounded-lg px-3 py-2 text-xs text-amber-900 mb-3">A decrease above 90% can reduce a budget or bid close to zero. Review the percentage carefully.</div>}
+          {!loadedMatchesLookback && <div className="bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 text-xs text-gray-700 mb-3">This rule is judged on {lookbackShort(form.lookback)}. The numbers loaded on this page are last 7 days, so they can't show whether it would act on the next check.</div>}
           {alreadyBreaching.length > 0 && <div role="alert" className="bg-red-50 border border-red-300 rounded-lg px-3 py-2 text-xs font-semibold text-red-800 mb-3">{alreadyBreaching.length} selected target{alreadyBreaching.length !== 1 ? 's' : ''} already meet{alreadyBreaching.length === 1 ? 's' : ''} this condition on the loaded data{isPause ? ' — a pause rule would act on the next check (within 30 minutes)' : ''}. Not seeing this warning does not mean the rule is safe: live metrics are not loaded here.</div>}
           <div className="bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-xs text-amber-800 mb-4">
-            This creates {selectedAdsets.length} independent rule{selectedAdsets.length !== 1 ? 's' : ''} — each can be edited or disabled on its own afterward.{' '}
+            This creates {selectedAdsets.length} independent rule{selectedAdsets.length !== 1 ? 's' : ''}, judged on {lookbackShort(form.lookback)} — each can be edited or disabled on its own afterward.{' '}
             {isPause
               ? 'Pause rules run once and disable themselves after firing.'
               : form.action === 'notify'
@@ -588,7 +608,7 @@ function AddRuleModal({ adsets, ads, adsetsError, adsError, onClose, onCreated, 
 
           <Field label={`Threshold (${METRIC_UNITS[form.metric]})`}>
             <input
-              type="number" min="0" step="1" className="input-base"
+              type="number" min="0" step="0.01" className="input-base"
               value={form.threshold}
               onChange={e => setForm({...form, threshold: e.target.value})}
             />
@@ -605,6 +625,8 @@ function AddRuleModal({ adsets, ads, adsetsError, adsError, onClose, onCreated, 
             />
             <p className="text-xs text-gray-500 mt-1">Avoid false positives — wait until this much is spent first</p>
           </Field>
+
+          <LookbackField form={form} setForm={setForm} />
 
           <TimeWindowField form={form} setForm={setForm} />
 
@@ -651,6 +673,7 @@ function EditRuleModal({ rule, onClose, onSaved }) {
     duplicate_append_number: rule.duplicate_append_number || false,
     duplicate_pause_original: rule.duplicate_pause_original || false,
     duplicate_repeat: rule.duplicate_repeat || false,
+    lookback: rule.lookback || DEFAULT_LOOKBACK,
     ...windowFormFromRule(rule),
   });
   const [saving, setSaving] = useState(false);
@@ -676,6 +699,8 @@ function EditRuleModal({ rule, onClose, onSaved }) {
   // Any change to the trigger condition on a live rule can mass-fire on the next check (e.g. CPL > 50 -> > 5).
   const changedCondition = form.metric !== rule.metric || form.operator !== rule.operator
     || Number(form.threshold) !== Number(rule.threshold) || Number(form.min_spend) !== Number(rule.min_spend)
+    // Switching to 'today' can make a live rule act on the next check.
+    || form.lookback !== (rule.lookback || DEFAULT_LOOKBACK)
     // Widening or removing a schedule can make a live rule act on the very next check.
     || JSON.stringify(windowPayload(form)) !== JSON.stringify(windowPayload(windowFormFromRule(rule)));
   const requiresConfirm = changedAction || changedPercent || changedCondition || PERCENT_ACTIONS.has(form.action) || form.action === DUPLICATE_ACTION;
@@ -703,6 +728,7 @@ function EditRuleModal({ rule, onClose, onSaved }) {
           duplicate_pause_original: isDuplicate ? form.duplicate_pause_original : null,
           duplicate_repeat: isDuplicate ? form.duplicate_repeat : null,
           ...windowPayload(form),
+          lookback: form.lookback,
         }),
       });
       if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(parseApiError(e, 'Failed to update rule')); }
@@ -724,7 +750,7 @@ function EditRuleModal({ rule, onClose, onSaved }) {
       <div className="bg-white rounded-2xl shadow-xl p-6 w-full max-w-lg" role="dialog" aria-modal="true" aria-labelledby="edit-rule-confirm-title">
         <h2 id="edit-rule-confirm-title" className="text-lg font-bold text-gray-900 flex items-center gap-2"><AlertTriangle size={20} className="text-amber-500" /> Confirm rule changes</h2>
         <p className="mt-3 text-sm text-gray-600">This changes an automated rule that may affect live Meta delivery or spend on the next check.</p>
-        <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-3 text-sm text-amber-900"><strong>{rule.adset_name || rule.ad_name || rule.adset_id}</strong><br />{ACTION_LABELS[form.action] || form.action}{PERCENT_ACTIONS.has(form.action) ? ` by ${form.budget_adjust_pct}%` : ''} when {METRIC_LABELS[form.metric]} {form.operator === 'greater_than' ? '>' : '<'} {METRIC_UNITS[form.metric]}{form.threshold}.{Number(form.budget_adjust_pct) > 50 && ' Large change: review the percentage carefully.'}</div>
+        <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-3 text-sm text-amber-900"><strong>{rule.adset_name || rule.ad_name || rule.adset_id}</strong><br />{ACTION_LABELS[form.action] || form.action}{PERCENT_ACTIONS.has(form.action) ? ` by ${form.budget_adjust_pct}%` : ''} when {METRIC_LABELS[form.metric]} {form.operator === 'greater_than' ? '>' : '<'} {METRIC_UNITS[form.metric]}{form.threshold}, judged on {lookbackShort(form.lookback)}.{Number(form.budget_adjust_pct) > 50 && ' Large change: review the percentage carefully.'}</div>
         {rule.triggered_at && <p className="mt-3 text-xs font-semibold text-amber-700">This rule already fired and is disabled. Saving changes does not re-arm it.</p>}
         <div className="mt-6 flex gap-3"><button type="button" onClick={() => setStep('edit')} className="flex-1 btn-secondary">Back</button><button type="button" autoFocus onClick={save} disabled={saving} className="flex-1 btn-primary">{saving ? 'Saving…' : 'Confirm & Save'}</button></div>
       </div>
@@ -841,7 +867,7 @@ function EditRuleModal({ rule, onClose, onSaved }) {
 
           <Field label={`Threshold (${METRIC_UNITS[form.metric]})`}>
             <input
-              type="number" min="0" step="1" className="input-base"
+              type="number" min="0" step="0.01" className="input-base"
               value={form.threshold}
               onChange={e => setForm({...form, threshold: e.target.value})}
             />
@@ -854,6 +880,8 @@ function EditRuleModal({ rule, onClose, onSaved }) {
               onChange={e => setForm({...form, min_spend: e.target.value})}
             />
           </Field>
+
+          <LookbackField form={form} setForm={setForm} />
 
           <TimeWindowField form={form} setForm={setForm} />
         </div>
@@ -1311,6 +1339,7 @@ export default function AutoPauseRules() {
                       {PERCENT_ACTIONS.has(rule.action) && rule.budget_adjust_pct ? ` by ${rule.budget_adjust_pct}%` : ''}
                       {' '}if {METRIC_LABELS[rule.metric]} {rule.operator === 'greater_than' ? '>' : '<'} {METRIC_UNITS[rule.metric]}{rule.threshold}
                       {' '}after ${rule.min_spend} spend
+                      {' '}({lookbackShort(rule.lookback)})
                       {windowSummary(rule) && <span className="text-amber-700"> · Only checks {windowSummary(rule)} (ad account time); nothing enforced outside</span>}
                     </p>
 
