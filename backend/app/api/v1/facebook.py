@@ -861,6 +861,7 @@ def read_saved_adsets(
     return [
         {
             "id": a.id,
+            "fb_account_id": a.fb_account_id,
             "name": a.name,
             "fb_adset_id": a.fb_adset_id,
             "status": a.status,

@@ -3,7 +3,7 @@ import { PauseCircle, PlayCircle, Trash2, Plus, RefreshCw, AlertTriangle, CheckC
 import { useToast } from '../context/ToastContext';
 import { useCampaign } from '../context/CampaignContext';
 import { authFetch } from '../lib/facebookApi';
-import { parseApiError, validateRuleNumbers, ruleNumbersForPayload, RULE_WARN_ABOVE, LOOKBACK_OPTIONS, DEFAULT_LOOKBACK, lookbackShort } from '../lib/autoPauseRules';
+import { parseApiError, validateRuleNumbers, ruleNumbersForPayload, RULE_WARN_ABOVE, LOOKBACK_OPTIONS, DEFAULT_LOOKBACK, lookbackShort, accountTimezoneText } from '../lib/autoPauseRules';
 
 const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1';
 
@@ -131,7 +131,34 @@ function LookbackField({ form, setForm }) {
   );
 }
 
-function TimeWindowField({ form, setForm }) {
+// Ad account timezones for the time-window form. Fetched only while a window is switched on; the
+// backend caches Meta's answer for 6 hours, and a failed read is retried next time instead of cached.
+const accountTimezoneRequests = new Map();
+function fetchAccountTimezone(acct) {
+  if (!accountTimezoneRequests.has(acct)) {
+    accountTimezoneRequests.set(acct, authFetch(`${API_BASE}/auto-pause/account-timezone?ad_account_id=${encodeURIComponent(acct)}`)
+      .then(res => (res.ok ? res.json() : null))
+      .then(data => data?.timezone_name || null)
+      .catch(() => null)
+      .then(name => { if (!name) accountTimezoneRequests.delete(acct); return name; }));
+  }
+  return accountTimezoneRequests.get(acct);
+}
+
+function useAccountTimezones(accountIds, enabled) {
+  // A target with no stored account id runs on the default account; it shows as a zone we couldn't read.
+  const key = enabled && accountIds.length ? [...new Set(accountIds.map(a => a || '-'))].sort().join(',') : '';
+  const [loaded, setLoaded] = useState({ key: '', zones: [] });
+  useEffect(() => {
+    if (!key) return undefined;
+    let live = true;
+    Promise.all(key.split(',').map(a => (a === '-' ? Promise.resolve(null) : fetchAccountTimezone(a)))).then(zones => { if (live) setLoaded({ key, zones }); });
+    return () => { live = false; };
+  }, [key]);
+  return loaded.key === key ? loaded.zones : [];
+}
+
+function TimeWindowField({ form, setForm, zones = [] }) {
   const set = (patch) => setForm({ ...form, ...patch });
   const toggleDay = (d) => set({ window_days: form.window_days.includes(d) ? form.window_days.filter(x => x !== d) : [...form.window_days, d] });
   const overnight = !form.window_all_day && Number(form.window_end_hour) < Number(form.window_start_hour);
@@ -164,7 +191,7 @@ function TimeWindowField({ form, setForm }) {
             ))}
           </div>
           <p className="text-xs text-gray-500">
-            In the ad account's timezone. Outside this schedule the rule does nothing, so spend is not protected then.
+            {accountTimezoneText(zones)} Outside this schedule the rule does nothing, so spend is not protected then.
             {overnight ? ' Runs overnight, past midnight.' : ''}
             {!form.window_all_day ? ' The end hour is not included.' : ''}
           </p>
@@ -332,6 +359,11 @@ function AddRuleModal({ adsets, ads, adsetsError, adsError, onClose, onCreated, 
   const allFilteredSelected = filteredTargets.length > 0 && filteredTargets.every(a => selectedIds.has(a.id));
   const selectedTargets = targets.filter(a => selectedIds.has(a.id));
   const selectedAdsets = selectedTargets;
+  const adsetAccount = new Map(adsets.map(a => [a.id, a.fb_account_id]));
+  const windowZones = useAccountTimezones(
+    selectedTargets.map(t => (form.scope === 'ad' ? adsetAccount.get(t.adset_id) : t.fb_account_id)),
+    form.window_enabled,
+  );
 
   // ── Confirm step (budget/bid actions, and duplicate) — every matched ad set
   // previewed before anything is written. Replaces "a live count is the only
@@ -628,7 +660,7 @@ function AddRuleModal({ adsets, ads, adsetsError, adsError, onClose, onCreated, 
 
           <LookbackField form={form} setForm={setForm} />
 
-          <TimeWindowField form={form} setForm={setForm} />
+          <TimeWindowField form={form} setForm={setForm} zones={windowZones} />
 
           {/* Clarify what "N ad sets" actually creates — this is N independent rows,
               not one saved cohort/filter. Editing "the batch" later means editing
@@ -676,6 +708,7 @@ function EditRuleModal({ rule, onClose, onSaved }) {
     lookback: rule.lookback || DEFAULT_LOOKBACK,
     ...windowFormFromRule(rule),
   });
+  const windowZones = useAccountTimezones([rule.fb_account_id], form.window_enabled);
   const [saving, setSaving] = useState(false);
   const [step, setStep] = useState('edit');
 
@@ -883,7 +916,7 @@ function EditRuleModal({ rule, onClose, onSaved }) {
 
           <LookbackField form={form} setForm={setForm} />
 
-          <TimeWindowField form={form} setForm={setForm} />
+          <TimeWindowField form={form} setForm={setForm} zones={windowZones} />
         </div>
 
         <div className="flex gap-3 mt-6">
@@ -1352,6 +1385,9 @@ export default function AutoPauseRules() {
                     {rule.last_checked_at && (
                       <p className="text-xs text-gray-400 mt-0.5">
                         Last checked: {new Date(rule.last_checked_at).toLocaleString()}
+                        {rule.is_active && !rule.triggered_at && rule.last_check_note && (
+                          <span className={rule.last_check_note.includes("couldn't") ? 'text-amber-700' : 'text-gray-500'}> · {rule.last_check_note}</span>
+                        )}
                       </p>
                     )}
                   </div>

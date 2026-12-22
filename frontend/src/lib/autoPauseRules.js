@@ -35,3 +35,24 @@ export const LOOKBACK_OPTIONS = [
 ];
 export const DEFAULT_LOOKBACK = 'last_7d';
 export const lookbackShort = (value) => (LOOKBACK_OPTIONS.find(o => o.value === value) || LOOKBACK_OPTIONS[2]).short;
+
+// Time-window form copy (2026-12-22): name the clock the schedule runs on. `zones` has one entry per
+// distinct ad account of the targets: its Meta timezone name, or null if it couldn't be read.
+function nowIn(tz, now) {
+  try {
+    return new Intl.DateTimeFormat('en-US', { timeZone: tz, weekday: 'short', hour: 'numeric', minute: '2-digit' }).format(now);
+  } catch {
+    return null;
+  }
+}
+
+export function accountTimezoneText(zones = [], now = new Date()) {
+  const known = [...new Set(zones.filter(Boolean))];
+  if (!known.length) return "In the ad account's timezone.";
+  if (known.length === 1 && zones.every(Boolean)) {
+    const t = nowIn(known[0], now);
+    return `In the ad account's timezone, ${known[0]}${t ? ` (it's ${t} there now)` : ''}.`;
+  }
+  const unread = zones.some(z => !z) ? ', plus one that couldn\'t be read' : '';
+  return `Each rule uses its own ad account's timezone: ${known.join(', ')}${unread}.`;
+}

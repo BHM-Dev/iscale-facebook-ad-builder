@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseApiError, validateRuleNumbers, ruleNumbersForPayload, lookbackShort } from './autoPauseRules';
+import { parseApiError, validateRuleNumbers, ruleNumbersForPayload, lookbackShort, accountTimezoneText } from './autoPauseRules';
 
 describe('auto-pause rule helpers', () => {
   it('formats string, object, and validation errors', () => {
@@ -40,5 +40,24 @@ describe('auto-pause rule helpers', () => {
     expect(ruleNumbersForPayload({ threshold: '50', min_spend: '20', budget_adjust_pct: '20' }, true)).toEqual({ threshold: 50, min_spend: 20, budget_adjust_pct: 20 });
     expect(ruleNumbersForPayload({ threshold: '1.5', min_spend: '20' }, false).threshold).toBe(1.5);
     expect(ruleNumbersForPayload({ threshold: '50', min_spend: '', budget_adjust_pct: '20' }, false)).toEqual({ threshold: 50, min_spend: 0, budget_adjust_pct: null });
+  });
+});
+
+describe('accountTimezoneText', () => {
+  const now = new Date('2026-12-22T15:05:00Z');
+  it('falls back to generic copy while loading or when nothing could be read', () => {
+    expect(accountTimezoneText([], now)).toBe("In the ad account's timezone.");
+    expect(accountTimezoneText([null], now)).toBe("In the ad account's timezone.");
+  });
+  it('names one timezone and the time there now', () => {
+    expect(accountTimezoneText(['America/New_York'], now)).toBe("In the ad account's timezone, America/New_York (it's Tue 10:05 AM there now).");
+    expect(accountTimezoneText(['America/New_York', 'America/New_York'], now)).toContain('America/New_York (it');
+  });
+  it('lists several timezones, and says when one could not be read', () => {
+    expect(accountTimezoneText(['America/New_York', 'America/Los_Angeles'], now)).toBe("Each rule uses its own ad account's timezone: America/New_York, America/Los_Angeles.");
+    expect(accountTimezoneText(['America/New_York', null], now)).toBe("Each rule uses its own ad account's timezone: America/New_York, plus one that couldn't be read.");
+  });
+  it('survives a timezone name the browser does not know', () => {
+    expect(accountTimezoneText(['Not/AZone'], now)).toBe("In the ad account's timezone, Not/AZone.");
   });
 });

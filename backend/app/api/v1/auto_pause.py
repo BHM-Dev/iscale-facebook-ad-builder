@@ -20,6 +20,7 @@ POST   /api/v1/auto-pause/check                  — evaluate all active rules n
 
 import logging
 import math
+import re
 import time
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
@@ -376,6 +377,8 @@ def list_rules(
             "is_active": r.is_active,
             "created_at": r.created_at,
             "last_checked_at": r.last_checked_at,
+            "last_check_note": r.last_check_note,
+            "fb_account_id": r.adset.fb_account_id if r.adset else None,
             "triggered_at": r.triggered_at,
             "trigger_reason": r.trigger_reason,
         }
@@ -588,6 +591,8 @@ def update_rule(
         _assert_account_allowed(current_user, rule.adset.fb_account_id if rule.adset else None)
     if body.is_active is not None:
         rule.is_active = body.is_active
+        if body.is_active:
+            rule.last_check_note = None  # an old skip reason shouldn't greet a re-enabled rule
     # metric/operator were accepted by the frontend's edit form and silently
     # dropped here — RulePatch never declared these two fields, so Pydantic's
     # default extra="ignore" discarded them with no error, and the edit still
@@ -1305,6 +1310,34 @@ def get_insights_raw(
     }
 
 
+def _skip_note(rule, now, note: str) -> None:
+    """Record that this cycle looked at the rule but didn't judge it, and why (shown on the rule row)."""
+    rule.last_checked_at = now
+    rule.last_check_note = note[:255]
+
+
+@router.get("/account-timezone")
+def account_timezone(
+    ad_account_id: str = Query(...),
+    current_user=Depends(get_current_active_user),
+):
+    """The ad account's Meta timezone, so the time-window form can name the clock it runs on.
+    Same 6-hour cache as the check itself; a failed lookup returns null instead of an error."""
+    _assert_account_allowed(current_user, ad_account_id)
+    acct = normalize_account_id(ad_account_id)
+    if not acct or not re.fullmatch(r"act_\d+", acct):
+        raise HTTPException(422, "ad_account_id must be a Meta ad account id")
+    try:
+        from app.api.v1.intelligence import _get_account_timezone_cached
+        svc = FacebookService()
+        svc.initialize()
+        tz_name = _get_account_timezone_cached(svc._get_account(acct), acct)
+    except Exception as e:
+        logger.error("Account timezone lookup failed for %s: %s", acct, e)
+        tz_name = None
+    return {"ad_account_id": acct, "timezone_name": tz_name}
+
+
 @router.post("/check")
 def check_and_enforce(
     ad_account_id: Optional[str] = Query(None),
@@ -1430,10 +1463,12 @@ def _run_check(db: Session, ad_account_id: Optional[str] = None) -> dict:
         if _has_window(rule):
             tz = account_tz.get(adset.fb_account_id or None)
             if tz is None:
+                _skip_note(rule, now, "Skipped: couldn't read the ad account's timezone, so its time window can't be checked")
                 skipped.append({"rule_id": rule.id, "adset": adset.name, "reason": "account timezone unavailable"})
+                db.commit()
                 continue
             if not _in_window(rule, now.astimezone(tz)):
-                rule.last_checked_at = now
+                _skip_note(rule, now, f"Skipped: outside its time window ({_window_label(rule)})")
                 skipped.append({"rule_id": rule.id, "adset": adset.name, "reason": f"outside its time window ({_window_label(rule)})"})
                 db.commit()
                 continue
@@ -1451,8 +1486,9 @@ def _run_check(db: Session, ad_account_id: Optional[str] = None) -> dict:
         # Skip if already paused locally. Pausing the parent makes an ad-level
         # rule non-actionable too, and avoids an unnecessary Meta call.
         if adset.status == 'PAUSED':
-            rule.last_checked_at = now
+            _skip_note(rule, now, "Skipped: the ad set is already paused")
             skipped.append({"rule_id": rule.id, "adset": adset.name, "reason": "already paused"})
+            db.commit()
             continue
 
         rule_lookback = _rule_lookback(rule)
@@ -1463,6 +1499,9 @@ def _run_check(db: Session, ad_account_id: Optional[str] = None) -> dict:
                 insights = next((item for item in ad_matches if item.get('ad_id') == rule.fb_ad_id), None)
                 if insights is None:
                     reason = "ad insights unavailable" if fetch_key in failed_ads_accounts else "ad not in bulk results"
+                    if fetch_key not in failed_ads_accounts:  # a Meta read error leaves the row alone
+                        _skip_note(rule, now, "Skipped: Meta didn't return data for this ad")
+                        db.commit()
                     skipped.append({"rule_id": rule.id, "adset": adset.name, "ad": rule.ad_name or rule.fb_ad_id, "reason": reason})
                     continue
             else:
@@ -1473,6 +1512,8 @@ def _run_check(db: Session, ad_account_id: Optional[str] = None) -> dict:
                     # a live per-adset call rather than skipping the rule.
                     insights = svc.get_adset_insights(adset.fb_adset_id, date_preset=rule_lookback)
                 else:
+                    _skip_note(rule, now, "Skipped: Meta didn't return data for this ad set (no delivery in the window?)")
+                    db.commit()
                     skipped.append({"rule_id": rule.id, "adset": adset.name, "reason": "not in bulk results"})
                     continue
         except Exception as e:
@@ -1487,6 +1528,7 @@ def _run_check(db: Session, ad_account_id: Optional[str] = None) -> dict:
         # Non-notify rules never act below $1 of spend, even legacy rows saved with min_spend 0.
         effective_min = rule.min_spend if rule.action == 'notify' else max(rule.min_spend or 0, 1)
         if spend < effective_min:
+            _skip_note(rule, now, f"Skipped: spend ${float(spend):.2f} is below the ${effective_min} minimum ({LOOKBACK_LABELS[rule_lookback]})")
             skipped.append({
                 "rule_id": rule.id,
                 "adset": adset.name,
@@ -1508,6 +1550,7 @@ def _run_check(db: Session, ad_account_id: Optional[str] = None) -> dict:
             # CPL case, not "no data". Treat the spend as the cost-per-lead floor so the rule can fire.
             metric_value = float(spend)
         if metric_value is None:
+            _skip_note(rule, now, f"Skipped: no {rule.metric.upper()} data yet ({LOOKBACK_LABELS[rule_lookback]})")
             skipped.append({
                 "rule_id": rule.id,
                 "adset": adset.name,
@@ -1516,6 +1559,7 @@ def _run_check(db: Session, ad_account_id: Optional[str] = None) -> dict:
             db.commit()
             continue
 
+        rule.last_check_note = None  # judged normally this cycle
         breached = _evaluate_rule(metric_value, rule.operator, rule.threshold)
 
         if breached:

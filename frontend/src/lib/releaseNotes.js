@@ -5,6 +5,13 @@
 // something they do day to day.
 export const RELEASE_NOTES = [
     {
+        id: 20,
+        date: '2026-12-22',
+        path: '/auto-pause-rules',
+        title: 'Rules say why they didn\'t act',
+        body: 'On Auto-Pause Rules, each rule\'s "Last checked" line now says when the last check skipped it and why: outside its schedule, spend below the minimum, no data yet, or the ad set already paused. The schedule settings also name the ad account\'s timezone and the time there now.',
+    },
+    {
         id: 19,
         date: '2026-12-22',
         path: '/auto-pause-rules',

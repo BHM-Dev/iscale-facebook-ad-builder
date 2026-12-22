@@ -352,6 +352,9 @@ class AutoPauseRule(Base):
     is_active = Column(Boolean, default=True, index=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     last_checked_at = Column(DateTime(timezone=True), nullable=True)
+    # Why the last check didn't judge the rule (outside its time window, below min spend, ...).
+    # NULL = the last check judged it normally. Shown on the rule row.
+    last_check_note = Column(String, nullable=True)
     triggered_at = Column(DateTime(timezone=True), nullable=True)
     trigger_reason = Column(String, nullable=True)       # human-readable e.g. "CPL $68 > $50"
 
