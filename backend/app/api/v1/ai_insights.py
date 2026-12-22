@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 from typing import Dict, Optional
 from collections import defaultdict, deque
 import anthropic
+from app.core.claude import ClaudeNoTextError, claude_request, response_text
 import os
 import json
 import logging
@@ -266,15 +267,16 @@ def query_insights(
 Question: {body.query}"""
 
     try:
-        response = _anthropic_client.messages.create(
-            model="claude-sonnet-4-6",
-            max_tokens=1024,
+        response = _anthropic_client.beta.messages.create(
+            **claude_request(max_tokens=8000, effort="medium"),
             system=SYSTEM_PROMPT,
             messages=[{"role": "user", "content": user_message}],
         )
-        answer = "\n".join(
-            block.text for block in response.content if hasattr(block, "text")
-        ).strip() or "No response generated."
+        try:
+            answer = response_text(response).strip()
+        except ClaudeNoTextError as e:
+            logger.warning("ai_insights: %s", e)
+            answer = "No response generated."
         return InsightQueryResponse(answer=answer, date_preset_used=date_preset)
 
     except anthropic.APIError as e:

@@ -10,6 +10,7 @@ import io
 import csv
 import re
 import anthropic as _anthropic_sdk
+from app.core.claude import claude_request, response_text
 
 from pydantic import BaseModel, Field, model_validator
 from typing import Dict, Any
@@ -192,7 +193,6 @@ _async_anthropic = _anthropic_sdk.AsyncAnthropic(api_key=_ANTHROPIC_KEY) if _ANT
 # Sonnet used for image prompt generation — Haiku was producing literal/costume imagery
 # (e.g. biblical figures for "Religious Organizations" niche). Sonnet follows the
 # contemporary-business-owner framing reliably. ~$0.003/call, acceptable for this task.
-_PROMPT_MODEL = "claude-sonnet-4-5-20250929"
 
 # NOTE: negativePrompt is NOT supported by flux-kontext-pro (confirmed via docs.kie.ai).
 # It is a Stable Diffusion convention that Flux silently ignores. All content guidance
@@ -572,13 +572,12 @@ Rules by category — include the matching action AND the matching negative-anch
         last_error = None
         for attempt in range(2):
             try:
-                response = await _async_anthropic.messages.create(
-                    model=_PROMPT_MODEL,
-                    max_tokens=300,
+                response = await _async_anthropic.beta.messages.create(
+                    **claude_request(max_tokens=4000),
                     messages=[{"role": "user", "content": user_msg}],
                     system=system_prompt,
                 )
-                ai_prompt = response.content[0].text.strip()
+                ai_prompt = response_text(response).strip()
                 print(f"🤖 AI scene prompt ({aspect_ratio}, mode={image_mode}, attempt={attempt + 1}): {ai_prompt}")
                 return ai_prompt
             except Exception as e:

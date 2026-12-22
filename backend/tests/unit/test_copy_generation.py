@@ -116,7 +116,7 @@ class TestCopyGeneration:
         })
         mock_response = MagicMock()
         mock_response.content = [mock_content]
-        mock_client.messages.create.return_value = mock_response
+        mock_client.beta.messages.create.return_value = mock_response
 
         response = client.post(
             "/api/v1/copy-generation/generate",
@@ -162,7 +162,7 @@ class TestCopyGenerationEdgeCases:
 ```"""
         mock_response = MagicMock()
         mock_response.content = [mock_content]
-        mock_client.messages.create.return_value = mock_response
+        mock_client.beta.messages.create.return_value = mock_response
 
         response = client.post(
             "/api/v1/copy-generation/generate",
@@ -178,7 +178,7 @@ class TestCopyGenerationEdgeCases:
     @patch('app.api.v1.copy_generation._anthropic_client')
     def test_claude_api_error(self, mock_client, client, auth_headers):
         """Test handling Claude API errors."""
-        mock_client.messages.create.side_effect = Exception("API Error")
+        mock_client.beta.messages.create.side_effect = Exception("API Error")
 
         response = client.post(
             "/api/v1/copy-generation/generate",
@@ -203,7 +203,7 @@ class TestCopyGenerationEdgeCases:
         mock_content.text = "This is not valid JSON"
         mock_response = MagicMock()
         mock_response.content = [mock_content]
-        mock_client.messages.create.return_value = mock_response
+        mock_client.beta.messages.create.return_value = mock_response
 
         response = client.post(
             "/api/v1/copy-generation/generate",

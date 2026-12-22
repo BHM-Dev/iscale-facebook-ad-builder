@@ -5,6 +5,7 @@ import json
 import base64
 import requests
 import anthropic
+from app.core.claude import claude_request, response_text as claude_text
 import ipaddress
 import socket
 from urllib.parse import urlparse
@@ -25,7 +26,6 @@ _anthropic_client = anthropic.AsyncAnthropic(api_key=_ANTHROPIC_API_KEY) if _ANT
 # Anthropic's vision API only accepts these media types
 _ALLOWED_MEDIA_TYPES = {"image/jpeg", "image/png", "image/gif", "image/webp"}
 
-_MODEL = "claude-sonnet-4-5-20250929"
 
 _SOURCE_IMAGE_HOST_SUFFIXES = ("fbcdn.net", "facebook.com", "fbsbx.com")
 
@@ -103,9 +103,8 @@ async def deconstruct_template(template_image_url: str) -> AdBlueprint:
             # Default to jpeg for unknown types rather than hard-erroring on the Anthropic side
             content_type = 'image/jpeg'
 
-        response = await _anthropic_client.messages.create(
-            model=_MODEL,
-            max_tokens=2048,
+        response = await _anthropic_client.beta.messages.create(
+            **claude_request(max_tokens=16000, effort="medium"),
             messages=[
                 {
                     "role": "user",
@@ -127,7 +126,7 @@ async def deconstruct_template(template_image_url: str) -> AdBlueprint:
             ],
         )
 
-        response_text = response.content[0].text
+        response_text = claude_text(response)
 
         # Parse the JSON response (model may wrap output in ```json blocks)
         blueprint_data = extract_json_from_response(response_text)
@@ -179,15 +178,14 @@ async def reconstruct_ad(
             competitor_context=brand_data.competitor_context or "",
         )
 
-        response = await _anthropic_client.messages.create(
-            model=_MODEL,
-            max_tokens=2048,
+        response = await _anthropic_client.beta.messages.create(
+            **claude_request(max_tokens=16000, effort="medium"),
             messages=[
                 {"role": "user", "content": prompt}
             ],
         )
 
-        response_text = response.content[0].text
+        response_text = claude_text(response)
 
         if not response_text:
             raise ValueError("Model returned an empty response (possible content filter or rate limit)")

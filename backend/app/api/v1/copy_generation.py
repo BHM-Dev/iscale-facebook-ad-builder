@@ -2,6 +2,7 @@ from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel
 from typing import Optional, List, Dict, Any
 import anthropic
+from app.core.claude import claude_request, response_text as claude_text
 import asyncio
 import os
 import json
@@ -20,7 +21,6 @@ COPY_GENERATION_PROMPT_ID = "copy_generation_system"
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY")
 _anthropic_client = anthropic.AsyncAnthropic(api_key=ANTHROPIC_API_KEY) if ANTHROPIC_API_KEY else None
 
-_MODEL = "claude-sonnet-4-5-20250929"
 
 
 def _get_library_examples(db: Session, niche: str | None = None, limit: int = 5) -> str:
@@ -263,15 +263,14 @@ async def generate_copy(request: CopyGenerationRequest, db: Session = Depends(ge
 
         prompt = _inject_library_examples(prompt, library_examples)
 
-        response = await _anthropic_client.messages.create(
-            model=_MODEL,
-            max_tokens=2048,
+        response = await _anthropic_client.beta.messages.create(
+            **claude_request(max_tokens=16000, effort="medium"),
             messages=[
                 {"role": "user", "content": prompt}
             ],
         )
 
-        response_text = response.content[0].text.strip()
+        response_text = claude_text(response).strip()
 
         # Parse JSON — extract_json_from_response handles markdown fences and trailing text
         result = extract_json_from_response(response_text)
@@ -328,15 +327,14 @@ Rules:
 
 Return ONLY the new {request.field} text, nothing else."""
 
-        response = await _anthropic_client.messages.create(
-            model=_MODEL,
-            max_tokens=512,
+        response = await _anthropic_client.beta.messages.create(
+            **claude_request(max_tokens=16000, effort="medium"),
             messages=[
                 {"role": "user", "content": prompt}
             ],
         )
 
-        new_value = response.content[0].text.strip().strip('"').strip("'")
+        new_value = claude_text(response).strip().strip('"').strip("'")
 
         return {"newValue": new_value}
 
@@ -401,15 +399,14 @@ Return ONLY valid JSON, no markdown:
 {{"variations": [{{"headline": "...", "body": "..."}}, {{"headline": "...", "body": "..."}}, {{"headline": "...", "body": "..."}}]}}"""
 
     try:
-        response = await _anthropic_client.messages.create(
-            model=_MODEL,
-            max_tokens=1024,
+        response = await _anthropic_client.beta.messages.create(
+            **claude_request(max_tokens=16000, effort="medium"),
             messages=[
                 {"role": "user", "content": prompt}
             ],
         )
 
-        text = response.content[0].text.strip()
+        text = claude_text(response).strip()
 
         # Parse JSON — extract_json_from_response handles fences and trailing text
         data = extract_json_from_response(text)

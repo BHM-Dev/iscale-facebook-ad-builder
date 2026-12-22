@@ -10,6 +10,7 @@ import hashlib
 import json
 from urllib.parse import urlparse
 import anthropic
+from app.core.claude import claude_request, response_text
 from app.database import get_db
 from app.core.deps import get_current_active_user
 from app.models import User
@@ -68,7 +69,6 @@ COPILOT_PAGE_TYPE_PHRASES = {
     "ecommerce": ("ecommerce", "e-commerce", "product page"),
     "homepage": ("homepage", "home page"),
 }
-COPILOT_AI_MODEL = "claude-sonnet-4-5-20250929"
 _research_copilot_client = anthropic.AsyncAnthropic(api_key=os.getenv("ANTHROPIC_API_KEY")) if os.getenv("ANTHROPIC_API_KEY") else None
 COPILOT_UNSUPPORTED_PERFORMANCE_RE = re.compile(
     r"\b(?:best performing|top performing|winner|winning ads?|highest (?:spend|impressions?|roas|roi|conversions?)|(?:high|low) (?:spend|impressions?|roas|roi|conversions?)|(?:spend|impressions?|roas|roi|conversions?) (?:is|are) (?:high|low))\b",
@@ -527,16 +527,16 @@ Rules:
 - Do not copy long competitor text. Name the observed structure or mechanism instead.
 """
     try:
-        response = await _research_copilot_client.messages.create(
-            model=COPILOT_AI_MODEL,
-            max_tokens=340,
+        response = await _research_copilot_client.beta.messages.create(
+            **claude_request(max_tokens=4000),
             messages=[{"role": "user", "content": prompt}],
         )
-        raw = (response.content[0].text or "").strip()
+        raw = response_text(response).strip()
         if raw.startswith("```"):
             raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.IGNORECASE)
         return _sanitize_research_copilot_ai_summary(json.loads(raw))
-    except Exception:
+    except Exception as e:
+        logging.getLogger(__name__).warning("research copilot AI summary skipped: %s: %s", type(e).__name__, e)
         # Research search remains useful even if the optional synthesis provider
         # is temporarily unavailable; do not turn a read-only catalog query into
         # an operational error.
