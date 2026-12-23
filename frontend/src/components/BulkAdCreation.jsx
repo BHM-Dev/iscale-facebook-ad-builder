@@ -3038,7 +3038,7 @@ const BulkAdCreation = ({ onNext, onBack }) => {
                                 <div className="bg-gray-50 border border-gray-200 rounded-lg px-4 py-3 text-sm text-gray-700">
                                     {launchOutcome.stoppedAtIndex == null ? 'Launch finished with failures:' : 'Launch stopped after'} {metaTouchedCount} of {launchOutcome.total ?? activeAds.length} ads reached Meta.
                                     {' '}{metaTouchedCount} ad{metaTouchedCount !== 1 ? 's were' : ' was'} created or may have been created; the rest failed or were not attempted — see below.
-                                    <div className="mt-2 text-xs font-semibold text-gray-900">Do not replay the whole batch. Reconcile any created or uncertain rows in Ads Manager first, then use “Retry remaining ads” only when this screen confirms it is safe.</div>
+                                    <div className="mt-2 text-xs font-semibold text-gray-900">{metaTouchedCount > 0 ? <>Do not replay the whole batch. Check the created and uncertain ads below in Ads Manager first, then follow the note at the bottom of this screen for what's safe next.</> : <>No ads were created in Meta. The note at the bottom of this screen says how to retry.</>}</div>
                                     {(() => {
                                         const rows = launchOutcomeRows(launchOutcome, activeAds);
                                         return (
@@ -3102,9 +3102,11 @@ const BulkAdCreation = ({ onNext, onBack }) => {
                             </div>
                         ) : errors.length > 0 ? (
                             <div className="flex items-center gap-3">
-                                {isDriveManifest && (requiresReconciliation || metaTouchedCount > 0) ? (
-                                    <span className="max-w-md text-sm text-amber-800">Created or uncertain Meta objects require reconciliation before retrying. Check the named rows above in Ads Manager.</span>
-                                ) : <span className="max-w-md text-sm text-amber-800">Review the failure above. No confirmed ad rows were created, so you can retry the remaining ads in this existing campaign/ad set.</span>}
+                                {metaTouchedCount > 0 ? (
+                                    <span className="max-w-md text-sm text-amber-800">{isDriveManifest ? 'Created or uncertain Meta objects require reconciliation before retrying. Check the named rows above in Ads Manager.' : "Retry is off because some ads reached Meta. Check the named ads above in Ads Manager, then launch only the ones that weren't created as a new batch."}</span>
+                                ) : campaignData?.isExisting && adsetData?.isExisting ? (
+                                    <span className="max-w-md text-sm text-amber-800">Review the failure above. No ads were created, so you can retry the remaining ads in this existing campaign/ad set.</span>
+                                ) : <span className="max-w-md text-sm text-amber-800">No ads were created. Check Ads Manager for any campaign or ad set this launch made, then go Back, fix the failure above and launch again.</span>}
                                 {campaignData?.isExisting && adsetData?.isExisting && liveSpendAckControl}
                                 {campaignData?.isExisting && adsetData?.isExisting && (
                                     <button type="button" onClick={handleSubmit} disabled={loading || liveLaunchHeld || liveSpendNeedsAck || requiresReconciliation || metaTouchedCount > 0} className="shrink-0 rounded-lg bg-green-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-green-700 disabled:cursor-not-allowed disabled:bg-gray-300">Retry {Math.max(1, (launchOutcome?.total ?? activeAds.length) - metaTouchedCount)} remaining ad{Math.max(1, (launchOutcome?.total ?? activeAds.length) - metaTouchedCount) !== 1 ? 's' : ''}</button>
