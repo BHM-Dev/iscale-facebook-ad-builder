@@ -41,6 +41,10 @@ tools remain available as secondary options for teams that need to create new as
 - Codex working brief: [`CODEX_BRIEF_launcher-ux.md`](../../CODEX_BRIEF_launcher-ux.md).
 
 ## Changelog (newest first)
+- 2026-12-23 Rows kept out when another lock is unlocked are now *protected*, not just unticked: held in
+  `keptProtectedIds` (sessionStorage per ad account, so they survive a reload of that tab) and merged into the
+  protected set the toggles, the launch filter, the Reset count and the Reset confirm list all read. They can't be
+  ticked back in; relaunching one means a fresh batch. *Unit tests unchanged; not seen in a browser.*
 - 2026-12-23 Partial-failure guidance and locks. The summary box no longer points at "Retry remaining ads" (disabled once
   any ad reached Meta); it defers to the bottom-bar note, which is now state-specific (reached Meta: retry off; nothing
   created in an existing campaign/ad set: retry safe; nothing created with a new campaign/ad set: go Back, fix, relaunch)

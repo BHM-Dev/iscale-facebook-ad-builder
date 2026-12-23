@@ -283,6 +283,20 @@ const BulkAdCreation = ({ onNext, onBack }) => {
     const [reconciliationReleaseTarget, setReconciliationReleaseTarget] = useState(null);
     const [reconciliationRestoreNonce, setReconciliationRestoreNonce] = useState(0);
     const [releaseAcknowledged, setReleaseAcknowledged] = useState(false);
+    // Rows kept out when another lock was released. The restore effect rebuilds reconciliationProtectedIds
+    // from storage, so these live separately (sessionStorage, per account) and stay protected: they can't be
+    // ticked back in, and survive a reload of this tab.
+    const keptProtectedKey = `bulk-creation-kept-protected:${selectedAdAccount?.accountId || selectedAdAccount?.id || 'none'}`;
+    const [keptProtectedIds, setKeptProtectedIds] = useState([]);
+    useEffect(() => {
+        try {
+            const raw = sessionStorage.getItem(keptProtectedKey);
+            const parsed = raw ? JSON.parse(raw) : [];
+            setKeptProtectedIds(Array.isArray(parsed) ? parsed : []);
+        } catch {
+            setKeptProtectedIds([]);
+        }
+    }, [keptProtectedKey]);
     // True when another tab holds the global launch lock right now (navigator.locks.query); unlock waits.
     const [releaseLaunchLive, setReleaseLaunchLive] = useState(false);
     const [liveStatusRefresh, setLiveStatusRefresh] = useState({ loading: false, error: null, completedAt: null });
@@ -516,6 +530,7 @@ const BulkAdCreation = ({ onNext, onBack }) => {
             ...(launchOutcome?.uncertainAdIds || []),
             ...(reconciliationResolvedRecord.protectedIds || []),
             ...reconciliationProtectedIds,
+            ...keptProtectedIds,
         ])];
         const targetCampaignIsExisting = reconciliationResolvedRecord.campaignWasExisting ?? campaignData?.isExisting;
         const targetAdsetIsExisting = reconciliationResolvedRecord.adsetWasExisting ?? adsetData?.isExisting;
@@ -593,6 +608,9 @@ const BulkAdCreation = ({ onNext, onBack }) => {
             ...(launchOutcome?.uncertainAdIds || []),
         ].filter(Boolean))];
         if (keepExcluded.length > 0) {
+            const kept = [...new Set([...keptProtectedIds, ...keepExcluded])];
+            setKeptProtectedIds(kept);
+            try { sessionStorage.setItem(keptProtectedKey, JSON.stringify(kept)); } catch { /* in-memory protection still holds for this tab */ }
             setManifestExcludedAdIds(prev => new Set([...prev, ...keepExcluded]));
             setAdsData(prev => prev.map(ad => keepExcluded.includes(ad.id) ? { ...ad, excludedFromLaunch: true } : ad));
         }
@@ -1100,7 +1118,7 @@ const BulkAdCreation = ({ onNext, onBack }) => {
     // made the row view impossible to reach in the exact multi-pair flow it was
     // built for. Review layout and Meta ad-set creation mode are separate concerns.
     const isDriveManifest = creativeData.creatives?.some(creative => creative.source === 'drive');
-    const protectedReconciliationIdSet = new Set(reconciliationProtectedIds);
+    const protectedReconciliationIdSet = new Set([...reconciliationProtectedIds, ...keptProtectedIds]);
     const protectedReconciliationNumberSet = new Set(reconciliationProtectedAdNumbers.map(String));
     // The persisted record falls back to ad.name when adNumber is missing
     // (see readyAdNumbers: ad.adNumber || ad.name at persist time) — match
@@ -1109,7 +1127,7 @@ const BulkAdCreation = ({ onNext, onBack }) => {
     const activeAds = adsData.filter(ad => !manifestExcludedAdIds.has(ad.id)
         && !protectedReconciliationIdSet.has(ad.id)
         && !protectedReconciliationNumberSet.has(String(ad.adNumber || ad.name)));
-    const excludedAdIds = new Set([...manifestExcludedAdIds, ...reconciliationProtectedIds]);
+    const excludedAdIds = new Set([...manifestExcludedAdIds, ...protectedReconciliationIdSet]);
     const drawerExistingTargetStatus = adsetData.isExisting
         ? allStoriesFormat
             ? existingStoriesPlacementStatus(adsetData.targeting, creativeData.instagramId)
@@ -1263,7 +1281,7 @@ const BulkAdCreation = ({ onNext, onBack }) => {
         ...(launchOutcome.uncertainAdIds || []),
     ]).size : 0;
     const retryRemainingCount = Math.max(0, (launchOutcome?.total ?? activeAds.length) - metaTouchedCount);
-    const resetProtectedCount = new Set([...(launchOutcome?.createdAdIds || []), ...(launchOutcome?.createdButUnmirroredAdIds || []), ...(launchOutcome?.uncertainAdIds || []), ...reconciliationProtectedIds, ...(reconciliationResolvedRecord?.protectedIds || [])]).size;
+    const resetProtectedCount = new Set([...(launchOutcome?.createdAdIds || []), ...(launchOutcome?.createdButUnmirroredAdIds || []), ...(launchOutcome?.uncertainAdIds || []), ...reconciliationProtectedIds, ...keptProtectedIds, ...(reconciliationResolvedRecord?.protectedIds || [])]).size;
     const canResetReconciliation = Boolean(
         resetProtectedCount > 0
         && reconciliationAmbiguousRecords.length === 0
@@ -3297,7 +3315,7 @@ const BulkAdCreation = ({ onNext, onBack }) => {
                         </div>
                     )}
                     {showReconciliationConfirm && (() => {
-                        const protectedIdSet = new Set([...(launchOutcome?.createdAdIds || []), ...(launchOutcome?.createdButUnmirroredAdIds || []), ...(launchOutcome?.uncertainAdIds || []), ...reconciliationProtectedIds]);
+                        const protectedIdSet = new Set([...(launchOutcome?.createdAdIds || []), ...(launchOutcome?.createdButUnmirroredAdIds || []), ...(launchOutcome?.uncertainAdIds || []), ...reconciliationProtectedIds, ...keptProtectedIds, ...(reconciliationResolvedRecord?.protectedIds || [])]);
                         // Naming the actual rows, not just a count — a count gives Joel
                         // nothing concrete to cross-reference against Ads Manager, so the
                         // confirm step risks becoming a reflexive click-through instead of
