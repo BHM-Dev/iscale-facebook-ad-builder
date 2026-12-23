@@ -23,6 +23,7 @@ import {
     buildReconciliationStorageKey,
     getOrCreateReconciliationLaunchId,
     fingerprintReconciliationPackage,
+    releaseReconciliationRecord,
 } from '../lib/reconciliationScope';
 import NamingTemplateField from './NamingTemplateField';
 import NamingSettingsDrawer from './NamingSettingsDrawer';
@@ -182,6 +183,9 @@ const buildPerMediaAdsetName = (baseName, creative, index, naming = null) => {
     return category ? `${namedStem} | ${mediaLabel}${suffix}` : `${namedStem} - ${mediaLabel}${suffix}`;
 };
 
+// Lock times show the viewer's timezone so they can be matched against Ads Manager.
+const formatLockTime = (iso) => (iso ? new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZoneName: 'short' }) : 'time unknown');
+
 const BulkAdCreation = ({ onNext, onBack }) => {
     const { showWarning, showError, showSuccess } = useToast();
     const { authFetch } = useAuth();
@@ -274,6 +278,13 @@ const BulkAdCreation = ({ onNext, onBack }) => {
     const [reconciliationAmbiguousRecords, setReconciliationAmbiguousRecords] = useState([]);
     const [reconciliationProtectedAdNumbers, setReconciliationProtectedAdNumbers] = useState([]);
     const [reconciliationPendingRecords, setReconciliationPendingRecords] = useState([]);
+    // Several locked batches on one account: the buyer can unlock one they reconciled in Ads Manager
+    // (its own tab may be closed). The nonce re-runs the restore effect so the screen re-reads the locks.
+    const [reconciliationReleaseTarget, setReconciliationReleaseTarget] = useState(null);
+    const [reconciliationRestoreNonce, setReconciliationRestoreNonce] = useState(0);
+    const [releaseAcknowledged, setReleaseAcknowledged] = useState(false);
+    // True when another tab holds the global launch lock right now (navigator.locks.query); unlock waits.
+    const [releaseLaunchLive, setReleaseLaunchLive] = useState(false);
     const [liveStatusRefresh, setLiveStatusRefresh] = useState({ loading: false, error: null, completedAt: null });
     const [liveStatusRetryNonce, setLiveStatusRetryNonce] = useState(0);
     const [liveStatusAcknowledged, setLiveStatusAcknowledged] = useState(false);
@@ -554,6 +565,52 @@ const BulkAdCreation = ({ onNext, onBack }) => {
         setShowReconciliationConfirm(false);
         showSuccess(`${protectedIds.length} already-created row${protectedIds.length !== 1 ? 's were' : ' was'} excluded. You can launch the remaining ads.`);
     };
+    const openReleaseConfirm = (record) => {
+        setReleaseAcknowledged(false);
+        setReleaseLaunchLive(false);
+        setReconciliationReleaseTarget(record);
+        if (typeof navigator !== 'undefined' && navigator.locks?.query) {
+            navigator.locks.query()
+                .then(state => setReleaseLaunchLive((state?.held || []).some(lock => lock.name === 'adbuilder-meta-launch-global')))
+                .catch(() => {});
+        }
+    };
+    const releaseOtherLockedBatch = () => {
+        const target = reconciliationReleaseTarget;
+        if (!releaseAcknowledged || releaseLaunchLive) return;
+        setReconciliationReleaseTarget(null);
+        // This tab's own batch keeps its lock: releasing it here would drop the protected-row list
+        // that stops a relaunch from duplicating ads already in Meta.
+        if (!target || target.scope === reconciliationScope) return;
+        // The scope can drift in this tab (live status refresh rewrites campaign/ad set data), so this tab's
+        // own created rows may sit in the record being released. Keep every known created/uncertain row
+        // excluded before the lock goes, whatever its scope.
+        const keepExcluded = [...new Set([
+            ...(target.protectedIds || []),
+            ...reconciliationProtectedIdsRef.current,
+            ...(launchOutcome?.createdAdIds || []),
+            ...(launchOutcome?.createdButUnmirroredAdIds || []),
+            ...(launchOutcome?.uncertainAdIds || []),
+        ].filter(Boolean))];
+        if (keepExcluded.length > 0) {
+            setManifestExcludedAdIds(prev => new Set([...prev, ...keepExcluded]));
+            setAdsData(prev => prev.map(ad => keepExcluded.includes(ad.id) ? { ...ad, excludedFromLaunch: true } : ad));
+        }
+        try {
+            const left = releaseReconciliationRecord(localStorage, {
+                kind: 'creation',
+                accountId: selectedAdAccount?.accountId || selectedAdAccount?.id,
+                accountKey: reconciliationAccountKey,
+                scope: target.scope,
+            });
+            setReconciliationRestoreNonce(n => n + 1);
+            showSuccess(left > 0 ? `Batch unlocked. ${left} locked batch${left !== 1 ? 'es' : ''} left on this ad account.` : 'Batch unlocked. Nothing else is locked on this ad account.');
+        } catch (storageError) {
+            console.warn('Could not release locked batch:', storageError);
+            setReconciliationStorageUnavailable(true);
+            showError('The batch could not be unlocked because browser storage is unavailable.');
+        }
+    };
     const abandonReconciledFreshBatch = () => {
         try {
             if (reconciliationAmbiguousRecords.length > 0 || !reconciliationResolvedRecord) {
@@ -636,7 +693,7 @@ const BulkAdCreation = ({ onNext, onBack }) => {
             setReconciliationResolvedRecord(null);
             setReconciliationHasUntrackedMetaMutation(false);
         }
-    }, [reconciliationAccountKey, reconciliationScope, reconciliationStorageKey]);
+    }, [reconciliationAccountKey, reconciliationScope, reconciliationStorageKey, reconciliationRestoreNonce]);
     // Standard and manifest exclusions share one Set so bulk selection,
     // reconciliation protection, launch counts, and retry filtering cannot drift.
     // The normal preview grid is useful for a handful of hand-built variants.
@@ -1205,8 +1262,11 @@ const BulkAdCreation = ({ onNext, onBack }) => {
         ...(launchOutcome.createdButUnmirroredAdIds || []),
         ...(launchOutcome.uncertainAdIds || []),
     ]).size : 0;
+    const retryRemainingCount = Math.max(0, (launchOutcome?.total ?? activeAds.length) - metaTouchedCount);
+    const resetProtectedCount = new Set([...(launchOutcome?.createdAdIds || []), ...(launchOutcome?.createdButUnmirroredAdIds || []), ...(launchOutcome?.uncertainAdIds || []), ...reconciliationProtectedIds, ...(reconciliationResolvedRecord?.protectedIds || [])]).size;
     const canResetReconciliation = Boolean(
-        reconciliationAmbiguousRecords.length === 0
+        resetProtectedCount > 0
+        && reconciliationAmbiguousRecords.length === 0
         && reconciliationResolvedRecord
         && !reconciliationHasUntrackedMetaMutation
         && (reconciliationResolvedRecord.campaignWasExisting ?? campaignData?.isExisting)
@@ -2327,7 +2387,23 @@ const BulkAdCreation = ({ onNext, onBack }) => {
                 <div className="mb-5 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
                     <strong>This ad account has an unresolved launch.</strong> Reconcile it before creating new ads.
                     <div className="mt-1 text-xs">Affected rows: {reconciliationPendingSummary}</div>
-                    {reconciliationAmbiguousRecords.length > 1 && <div className="mt-1 text-xs font-semibold">Multiple pending batches are present. Resolve each from the tab that created it; this screen will not guess.</div>}
+                    {reconciliationAmbiguousRecords.length > 1 && (
+                        <div className="mt-2 text-xs">
+                            <div className="font-semibold">{reconciliationAmbiguousRecords.length} launches are locked on this ad account. Check each one in Ads Manager, then unlock the ones you've reconciled. Once only one is left, this screen shows how to finish it.</div>
+                            <ul className="mt-2 space-y-1.5">
+                                {reconciliationAmbiguousRecords.map(record => (
+                                    <li key={record.scope} className="flex flex-wrap items-center justify-between gap-2 rounded border border-amber-200 bg-white/60 px-2 py-1.5">
+                                        <span>{(record.readyAdNumbers || []).map(num => `AD ${num}`).join(', ') || 'Unknown ads'} · campaign {record.campaignId || 'new or unknown'} · ad set {record.adsetId || 'new or unknown'} · {formatLockTime(record.recordedAt)}{record.createdMetaIds?.length ? ` · Meta ad IDs ${record.createdMetaIds.join(', ')}` : ''}
+                                            {/^\d+$/.test(String(record.campaignId || '')) && liveCheckAccountId && <> · <a className="font-semibold underline" target="_blank" rel="noreferrer" href={`https://adsmanager.facebook.com/adsmanager/manage/campaigns?act=${String(liveCheckAccountId).replace(/^act_/, '')}&selected_campaign_ids=${record.campaignId}`}>Open in Ads Manager</a></>}
+                                        </span>
+                                        {record.scope === reconciliationScope
+                                            ? <span className="font-semibold">This tab's launch: unlock the others first, then finish it from the bottom of this screen</span>
+                                            : <button type="button" onClick={() => openReleaseConfirm(record)} className="rounded border border-amber-400 bg-white px-2 py-1 font-semibold text-amber-900 hover:bg-amber-100">Reconciled — unlock</button>}
+                                    </li>
+                                ))}
+                            </ul>
+                        </div>
+                    )}
                 </div>
             )}
             {reconciliationStorageUnavailable && (
@@ -3088,14 +3164,14 @@ const BulkAdCreation = ({ onNext, onBack }) => {
                         </button>
                         {requiresReconciliation ? (
                             <div className="flex flex-wrap items-center justify-end gap-3 text-right">
-                                <span className="max-w-xl text-sm font-medium text-amber-800">{reconciliationAmbiguousRecords.length > 1 ? 'Multiple unresolved batches are locked for this ad account. Resolve each from the tab that created it.' : reconciliationHasUntrackedMetaMutation ? 'This launch created an ad set without a row-level ad record. Reconcile that ad set in Ads Manager, then discard this batch and start fresh.' : `This batch is locked after Meta writes. Reconcile ${reconciliationPendingSummary || 'the affected rows'} in Ads Manager.`}</span>
+                                <span className="max-w-xl text-sm font-medium text-amber-800">{reconciliationAmbiguousRecords.length > 1 ? 'Several launches are locked on this ad account. Unlock the ones you have reconciled in the list at the top of this page.' : reconciliationHasUntrackedMetaMutation ? 'This launch created an ad set without a row-level ad record. Reconcile that ad set in Ads Manager, then discard this batch and start fresh.' : `This batch is locked after Meta writes. Reconcile ${reconciliationPendingSummary || 'the affected rows'} in Ads Manager.`}</span>
                                 {canResetReconciliation ? (
                                     <button type="button" onClick={() => setShowReconciliationConfirm(true)} className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-100">
-                                        Reset and exclude {new Set([...(launchOutcome?.createdAdIds || []), ...(launchOutcome?.createdButUnmirroredAdIds || []), ...(launchOutcome?.uncertainAdIds || []), ...reconciliationProtectedIds]).size} created rows
+                                        Reset and exclude {resetProtectedCount} created row{resetProtectedCount !== 1 ? 's' : ''}
                                     </button>
                                 ) : reconciliationAmbiguousRecords.length === 0 && reconciliationResolvedRecord ? (
                                     <div className="flex flex-wrap items-center justify-end gap-2">
-                                        <span className="max-w-sm text-xs font-semibold text-amber-900">This created a new campaign or ad set. Reconcile it in Ads Manager, then discard this batch before starting fresh.</span>
+                                        <span className="max-w-sm text-xs font-semibold text-amber-900">{(reconciliationResolvedRecord.campaignWasExisting ?? campaignData?.isExisting) && (reconciliationResolvedRecord.adsetWasExisting ?? adsetData?.isExisting) && !reconciliationHasUntrackedMetaMutation ? 'No created ads are recorded for this launch, so there is nothing to exclude. Check it in Ads Manager, then discard this batch and start fresh.' : 'This created a new campaign or ad set. Reconcile it in Ads Manager, then discard this batch before starting fresh.'}</span>
                                         <button type="button" onClick={abandonReconciledFreshBatch} className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-100">Reconciled — start fresh batch</button>
                                     </div>
                                 ) : null}
@@ -3109,7 +3185,7 @@ const BulkAdCreation = ({ onNext, onBack }) => {
                                 ) : <span className="max-w-md text-sm text-amber-800">No ads were created. Check Ads Manager for any campaign or ad set this launch made, then go Back, fix the failure above and launch again.</span>}
                                 {campaignData?.isExisting && adsetData?.isExisting && liveSpendAckControl}
                                 {campaignData?.isExisting && adsetData?.isExisting && (
-                                    <button type="button" onClick={handleSubmit} disabled={loading || liveLaunchHeld || liveSpendNeedsAck || requiresReconciliation || metaTouchedCount > 0} className="shrink-0 rounded-lg bg-green-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-green-700 disabled:cursor-not-allowed disabled:bg-gray-300">Retry {Math.max(1, (launchOutcome?.total ?? activeAds.length) - metaTouchedCount)} remaining ad{Math.max(1, (launchOutcome?.total ?? activeAds.length) - metaTouchedCount) !== 1 ? 's' : ''}</button>
+                                    <button type="button" onClick={handleSubmit} disabled={loading || liveLaunchHeld || liveSpendNeedsAck || requiresReconciliation || metaTouchedCount > 0 || retryRemainingCount === 0} className="shrink-0 rounded-lg bg-green-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-green-700 disabled:cursor-not-allowed disabled:bg-gray-300">{retryRemainingCount === 0 ? 'No ads left to retry' : `Retry ${retryRemainingCount} remaining ad${retryRemainingCount !== 1 ? 's' : ''}`}</button>
                                 )}
                             </div>
                         ) : (
@@ -3192,6 +3268,34 @@ const BulkAdCreation = ({ onNext, onBack }) => {
                         );
                     })()}
 
+                    {reconciliationReleaseTarget && (
+                        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 px-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="reconciliation-release-title">
+                            <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
+                                <h2 id="reconciliation-release-title" className="text-lg font-bold text-gray-900">Unlock this launch?</h2>
+                                <p className="mt-2 text-sm leading-6 text-gray-600">Only unlock it if you've checked it in Ads Manager: paused or deleted anything you don't want, and noted which ads were created. Unlocking doesn't change anything in Meta. It only lets this ad account launch again, and nothing will stop that launch from re-creating these ads.</p>
+                                {reconciliationReleaseTarget.phase === 'in_progress' && (
+                                    <p className="mt-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">This launch never finished recording. It may still be running in another tab, so only unlock it if that tab is closed.</p>
+                                )}
+                                <ul className="mt-3 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-xs text-gray-700 space-y-0.5">
+                                    <li>Ads: {(reconciliationReleaseTarget.readyAdNumbers || []).map(num => `AD ${num}`).join(', ') || 'unknown'}</li>
+                                    <li>Campaign: {reconciliationReleaseTarget.campaignId || 'new or unknown'} · Ad set: {reconciliationReleaseTarget.adsetId || 'new or unknown'}</li>
+                                    {reconciliationReleaseTarget.createdMetaIds?.length > 0 && <li>Meta ad IDs: {reconciliationReleaseTarget.createdMetaIds.join(', ')}</li>}
+                                    <li>Recorded: {formatLockTime(reconciliationReleaseTarget.recordedAt)}</li>
+                                </ul>
+                                {releaseLaunchLive && (
+                                    <p className="mt-2 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs font-semibold text-red-900">A launch is running in another tab right now. Wait for it to finish before unlocking anything.</p>
+                                )}
+                                <label className="mt-3 flex items-start gap-2 text-sm text-gray-800">
+                                    <input type="checkbox" className="mt-1" checked={releaseAcknowledged} onChange={event => setReleaseAcknowledged(event.target.checked)} />
+                                    <span>I checked this launch in Ads Manager and dealt with any ads it created.</span>
+                                </label>
+                                <div className="mt-5 flex gap-3">
+                                    <button type="button" onClick={() => setReconciliationReleaseTarget(null)} className="flex-1 rounded-lg border border-gray-200 px-4 py-2.5 font-medium text-gray-700 hover:bg-gray-50">Cancel</button>
+                                    <button type="button" onClick={releaseOtherLockedBatch} disabled={!releaseAcknowledged || releaseLaunchLive} className="flex-1 rounded-lg bg-red-600 px-4 py-2.5 font-semibold text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:bg-gray-300">Unlock launch</button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
                     {showReconciliationConfirm && (() => {
                         const protectedIdSet = new Set([...(launchOutcome?.createdAdIds || []), ...(launchOutcome?.createdButUnmirroredAdIds || []), ...(launchOutcome?.uncertainAdIds || []), ...reconciliationProtectedIds]);
                         // Naming the actual rows, not just a count — a count gives Joel

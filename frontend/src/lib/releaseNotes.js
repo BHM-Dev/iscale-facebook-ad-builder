@@ -5,6 +5,13 @@
 // something they do day to day.
 export const RELEASE_NOTES = [
     {
+        id: 22,
+        date: '2026-12-23',
+        path: '/facebook-campaigns',
+        title: 'Unlock a stuck launch without its original tab',
+        body: 'If more than one partial launch is locked on an ad account, the launch screen now lists each one with its ads, campaign and ad set. Check one in Ads Manager, then click "Reconciled — unlock". You no longer need the tab that started it. After a partial failure, the summary also points you to the step that\'s actually safe next.',
+    },
+    {
         id: 21,
         date: '2026-12-22',
         path: '/facebook-campaigns',

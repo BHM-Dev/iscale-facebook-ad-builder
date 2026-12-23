@@ -70,3 +70,18 @@ export function buildReconciliationRecord({ scope, packageFingerprint, readyAdNu
         ...extra,
     };
 }
+
+// Drops one locked batch from the account's lock list after the buyer confirms
+// they reconciled it in Ads Manager. Used when several batches are locked and
+// the tab that created one is gone, which otherwise leaves no way to unlock.
+// Returns how many locked batches remain for the account.
+export function releaseReconciliationRecord(storage, { kind, accountId, accountKey, scope }) {
+    storage.removeItem(buildReconciliationStorageKey(kind, accountId, scope));
+    const raw = storage.getItem(accountKey);
+    const parsed = raw ? JSON.parse(raw) : [];
+    const records = Array.isArray(parsed) ? parsed : parsed?.scope ? [parsed] : [];
+    const remaining = records.filter(item => item && item.blocked !== false && item.scope !== scope);
+    if (remaining.length > 0) storage.setItem(accountKey, JSON.stringify(remaining));
+    else storage.removeItem(accountKey);
+    return remaining.length;
+}

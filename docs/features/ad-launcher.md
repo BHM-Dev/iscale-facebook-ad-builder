@@ -41,6 +41,15 @@ tools remain available as secondary options for teams that need to create new as
 - Codex working brief: [`CODEX_BRIEF_launcher-ux.md`](../../CODEX_BRIEF_launcher-ux.md).
 
 ## Changelog (newest first)
+- 2026-12-23 Partial-failure guidance and locks. The summary box no longer points at "Retry remaining ads" (disabled once
+  any ad reached Meta); it defers to the bottom-bar note, which is now state-specific (reached Meta: retry off; nothing
+  created in an existing campaign/ad set: retry safe; nothing created with a new campaign/ad set: go Back, fix, relaunch)
+  (`5f82d4a`). With several batches locked on one account, the top banner lists each (AD numbers, campaign, ad set,
+  Meta ad IDs, time) with "Reconciled — unlock" plus a confirm modal (`releaseReconciliationRecord` in
+  `lib/reconciliationScope.js`, unit-tested). This tab's own batch can't be unlocked from the list, so its protected-row
+  list survives; once one batch is left the normal Reset/fresh-batch controls apply. The retry button says "No ads left to
+  retry" instead of "Retry 1 remaining ad" when none are left. *Unit-tested only; not seen in a browser* (needs real
+  locked launches).
 - 2026-12-22 The partial-failure box now names ads **created in Meta but not saved here** (the local record failed
   after Meta created the ad), with its Ad ID and the ad set ID it was actually sent to (recorded at launch time), and says it may be live: check its status, pause it if unwanted, don't launch it again. Unknown rows also carry the ad set ID. Before, those ads only
   appeared in the red error list and as a row badge; the summary box skipped them. Row bucketing moved to
