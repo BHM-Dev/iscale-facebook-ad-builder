@@ -120,3 +120,7 @@ Page reads as one statement: Revenue − Ad spend = Gross profit (− Monthly co
 - The months table now waits the same 3 days after month end as `/summary` before it freezes a closed month. Previously it froze October on Nov 1, before late conversions landed. *Unit-tested only.*
 - Month history colours gross and net profit each by its own sign. *Verified live 2026-11-12: July 2026 gross $2,347 green, net −$1,102 red.*
 - 2026-12-01 (review P&L-commission) the withholding above now also covers a failed **Everflow** pull. That case returns revenue $0 with `data_incomplete` (not a missing number), so the All-accounts commission and net profit used to display; it now also withholds when the unknown-revenue segment is unavailable. *Unit-tested only* (3 new tests; 2 fail on the old code). Not reproduced against a real Everflow outage.
+
+## December 2026 auto revenue left out — 2026-12-29 (Steve)
+- December's auto insurance revenue was attributed to the network, so the P&L drops it: every `Fast Auto Quote(.org)` conversion dated December 2026 (Pacific), from either Switchboard account. `PNL_AUTO_REVENUE_EXCLUDED_MONTHS` in `pnl.py`; applies to the per-account rows, month history, All-accounts extras and Daily Close. **Ad spend stays**, so December auto shows spend with no revenue. November and January 2027 onward count as before.
+- P&L only: Dashboard, Campaign Performance, auto-pause and Winners still see the auto revenue.

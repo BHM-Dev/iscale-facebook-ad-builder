@@ -222,6 +222,28 @@ PNL_CAMPAIGNS = (
 )
 UNPLACED_CAMPAIGN_KEY = "unplaced"
 
+# Months whose auto insurance revenue belongs to the network, not our media buys, so the P&L leaves it out entirely
+# (Steve, 2026-12-29: December 2026). Ad spend is unaffected. Auto revenue counts again from January 2027.
+# Both Switchboard accounts' auto rows are dropped; "auto" = the offer names in SWITCHBOARD_EVERFLOW_2_OFFERS.
+PNL_AUTO_REVENUE_EXCLUDED_MONTHS = frozenset({"2026-12"})
+
+
+def _drop_excluded_auto_revenue(rows: list[dict]) -> list[dict]:
+    """Rows minus auto insurance conversions dated (Pacific) in an excluded month."""
+    auto_offers = EverflowService.realm2_offer_names()
+    return [
+        row for row in rows
+        if not (
+            EverflowService._norm_offer(EverflowService._offer_name(row)) in auto_offers
+            and EverflowService._conversion_date(row).strftime("%Y-%m") in PNL_AUTO_REVENUE_EXCLUDED_MONTHS
+        )
+    ]
+
+
+def _switchboard_pnl_rows(db: Session, rows: list[dict]) -> list[dict]:
+    """What every P&L figure built on Switchboard rows starts from."""
+    return _recover_macro_adsets(db, _drop_excluded_auto_revenue(rows))
+
 
 def _campaign_key_for_account(account_id: str) -> str | None:
     account_id = normalize_account_id(account_id)
@@ -920,7 +942,7 @@ def _everflow_revenue(db: Session, account_id: str, start: date, end: date) -> t
     offer_names = _everflow_offer_names_for_account(account_id)
     if not offer_names:
         raise RuntimeError(f"{EVERFLOW_ACCOUNT_OFFERS_ENV} missing offer mapping for {account_id}")
-    report = EverflowService().get_revenue_by_adset(start, end, offer_names=offer_names, row_transform=lambda rows: _recover_macro_adsets(db, rows))
+    report = EverflowService().get_revenue_by_adset(start, end, offer_names=offer_names, row_transform=lambda rows: _switchboard_pnl_rows(db, rows))
     return _everflow_revenue_from_report(db, account_id, report)
 
 
@@ -976,7 +998,7 @@ def _everflow_monthly_revenue_cache(
     offer_names = _everflow_offer_names_for_account(account_id)
     if not offer_names:
         raise RuntimeError(f"{EVERFLOW_ACCOUNT_OFFERS_ENV} missing offer mapping for {account_id}")
-    reports = EverflowService().get_revenue_by_adset_by_month(start, end, offer_names=offer_names, row_transform=lambda rows: _recover_macro_adsets(db, rows))
+    reports = EverflowService().get_revenue_by_adset_by_month(start, end, offer_names=offer_names, row_transform=lambda rows: _switchboard_pnl_rows(db, rows))
     return {
         month_start: _everflow_revenue_from_report(db, account_id, report)
         for month_start, report in reports.items()
@@ -1573,7 +1595,7 @@ def _everflow_unknown_revenue(
         svc = EverflowService()
         if not svc.is_configured():
             return Decimal("0"), False, Decimal("0"), Decimal("0")
-        rows = _recover_macro_adsets(db, svc.get_raw_conversions(start, end))
+        rows = _switchboard_pnl_rows(db, svc.get_raw_conversions(start, end))
     except Exception as exc:  # noqa: BLE001 — never fail the P&L over telemetry
         logger.warning("Everflow unknown-revenue lookup failed for %s..%s: %s", start, end, exc)
         return Decimal("0"), False, Decimal("0"), Decimal("0")

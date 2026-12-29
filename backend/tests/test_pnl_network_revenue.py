@@ -31,6 +31,16 @@ class _FakeEverflow:
         return row.get("offer", "")
 
     @staticmethod
+    def realm2_offer_names():
+        from app.services.everflow_service import EverflowService as _Real
+        return _Real.realm2_offer_names()
+
+    @staticmethod
+    def _norm_offer(name):
+        from app.services.everflow_service import EverflowService as _Real
+        return _Real._norm_offer(name)
+
+    @staticmethod
     def _conversion_date(row):
         from app.services.everflow_service import EverflowService as _Real
         return _Real._conversion_date(row)
@@ -56,7 +66,7 @@ def test_non_meta_sub3_is_network_not_unknown(monkeypatch):
         {"offer": OFFER, "revenue": "100.00", "sub3": "120000000000000001"},   # known ad set -> per-account row, not here
         {"offer": OFFER, "revenue": "40.25", "sub3": "120000000000000777"},    # scoped campaign id -> ties to our Meta campaign -> counted
         {"offer": OFFER, "revenue": "33.10", "sub3": "{{adset.id}}"},          # literal macro -> our own Meta click, macro unexpanded -> counted
-        {"offer": OUTSIDE_OFFER, "revenue": "21.90", "sub3": ""},              # blank on an outside-traffic offer -> network
+        {"offer": OUTSIDE_OFFER, "conversion_date": "2026-10-15", "revenue": "21.90", "sub3": ""},              # blank on an outside-traffic offer -> network
         {"offer": OFFER, "revenue": "12.00", "sub3": ""},                      # blank on an all-internal offer -> counted
         {"offer": "Fast Business Quote", "revenue": "8.00", "sub3": "ThankYouPage"},  # ditto
         {"offer": OFFER, "revenue": "5.00", "sub3": "120000000000000888"},     # campaign of an out-of-scope account -> foreign
